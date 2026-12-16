@@ -1,18 +1,26 @@
 import React, { useState } from 'react';
 import {
   Building2,
+  Calendar,
+  Copy,
   Edit3,
+  Eye,
+  EyeOff,
   KeyRound,
   MapPin,
   Megaphone,
   Navigation,
   Plus,
   Shield,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
 import type {
+  Announcement,
   Department,
+  Holiday,
+  OfficeBranch,
   OfficeSettings,
   PrivateEmployee,
   PublicEmployee,
@@ -23,22 +31,31 @@ import { apiFetch, formatCurrency } from '../lib/api';
 
 interface AdminConsoleProps {
   token: string;
+  currentUserId: string;
   employees: PublicEmployee[];
   departments: Department[];
+  branches: OfficeBranch[];
+  holidays: Holiday[];
+  announcements: Announcement[];
   settings: OfficeSettings;
   onRefresh: () => void;
 }
 
 export const AdminConsole: React.FC<AdminConsoleProps> = ({
   token,
+  currentUserId,
   employees,
   departments,
+  branches,
+  holidays,
+  announcements,
   settings,
   onRefresh,
 }) => {
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
-    null
-  );
+  const [feedback, setFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   // Office Geofence & Shift Form
   const [companyName, setCompanyName] = useState(settings.companyName);
@@ -53,6 +70,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
   // Add Employee Modal
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showNewEmpPwd, setShowNewEmpPwd] = useState(false);
   const [newEmp, setNewEmp] = useState({
     employeeCode: '',
     fullName: '',
@@ -75,16 +93,39 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   // Edit Employee Profile Modal (Admin-only)
   const [editingEmp, setEditingEmp] = useState<PrivateEmployee | null>(null);
 
-  // Password Reset Modal (Admin-only)
+  // Password Reset Modal & Revealed Passwords Cache (Admin-only)
   const [pwdTarget, setPwdTarget] = useState<PublicEmployee | null>(null);
   const [newPwd, setNewPwd] = useState('');
+  const [showResetPwd, setShowResetPwd] = useState(false);
+  const [revealedPasswords, setRevealedPasswords] = useState<
+    Record<string, { visible: boolean; password: string | null; loading?: boolean }>
+  >({});
 
-  // Announcement & Dept Quick Forms
+  // Remove Employee Confirmation Modal
+  const [removeTarget, setRemoveTarget] = useState<PublicEmployee | null>(null);
+  const [removingEmp, setRemovingEmp] = useState(false);
+
+  // Announcement Form
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
+
+  // Department Form
   const [deptName, setDeptName] = useState('');
   const [deptCode, setDeptCode] = useState('');
   const [deptZone, setDeptZone] = useState('');
+
+  // Branch Form
+  const [branchName, setBranchName] = useState('');
+  const [branchCity, setBranchCity] = useState('');
+  const [branchAddress, setBranchAddress] = useState('');
+  const [branchCapacity, setBranchCapacity] = useState(50);
+
+  // Holiday Form
+  const [holidayDate, setHolidayDate] = useState('');
+  const [holidayName, setHolidayName] = useState('');
+  const [holidayType, setHolidayType] = useState<'NATIONAL' | 'COMPANY' | 'OPTIONAL'>(
+    'COMPANY'
+  );
 
   const handleUseCurrentGpsForHq = () => {
     if (!navigator.geolocation) {
@@ -170,6 +211,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         }),
       });
       setShowAddModal(false);
+      setShowNewEmpPwd(false);
       setNewEmp({
         ...newEmp,
         employeeCode: '',
@@ -227,28 +269,106 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     }
   };
 
+  const handleToggleRevealPassword = async (emp: PublicEmployee) => {
+    const current = revealedPasswords[emp.id];
+    if (current?.visible) {
+      setRevealedPasswords((prev) => ({
+        ...prev,
+        [emp.id]: { ...prev[emp.id], visible: false },
+      }));
+      return;
+    }
+    setRevealedPasswords((prev) => ({
+      ...prev,
+      [emp.id]: { visible: true, password: current?.password ?? null, loading: true },
+    }));
+    try {
+      const res = await apiFetch<{ employeeCode: string; password: string | null }>(
+        `/api/admin/employees/${emp.id}/password`,
+        token
+      );
+      setRevealedPasswords((prev) => ({
+        ...prev,
+        [emp.id]: { visible: true, password: res.password, loading: false },
+      }));
+    } catch (err) {
+      setRevealedPasswords((prev) => ({
+        ...prev,
+        [emp.id]: { visible: false, password: null, loading: false },
+      }));
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not retrieve employee password.',
+      });
+    }
+  };
+
+  const handleCopyPassword = async (pwd: string, code: string) => {
+    try {
+      await navigator.clipboard.writeText(pwd);
+      setFeedback({ type: 'ok', text: `Copied password for ${code} to clipboard.` });
+    } catch {
+      setFeedback({ type: 'err', text: 'Clipboard access blocked by browser.' });
+    }
+  };
+
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pwdTarget) return;
     setFeedback(null);
+    const savedPwd = newPwd.trim();
+    const targetId = pwdTarget.id;
     try {
       const res = await apiFetch<{ message: string }>(
-        `/api/admin/employees/${pwdTarget.id}/password`,
+        `/api/admin/employees/${targetId}/password`,
         token,
         {
           method: 'PUT',
-          body: JSON.stringify({ newPassword: newPwd }),
+          body: JSON.stringify({ newPassword: savedPwd }),
         }
       );
+      setRevealedPasswords((prev) => ({
+        ...prev,
+        [targetId]: { visible: true, password: savedPwd, loading: false },
+      }));
       setFeedback({ type: 'ok', text: res.message });
       setPwdTarget(null);
       setNewPwd('');
+      setShowResetPwd(false);
       onRefresh();
     } catch (err) {
       setFeedback({
         type: 'err',
         text: err instanceof Error ? err.message : 'Password update failed.',
       });
+    }
+  };
+
+  const handleConfirmRemoveEmployee = async () => {
+    if (!removeTarget) return;
+    setRemovingEmp(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch<{ message: string }>(
+        `/api/admin/employees/${removeTarget.id}`,
+        token,
+        { method: 'DELETE' }
+      );
+      setRevealedPasswords((prev) => {
+        const next = { ...prev };
+        delete next[removeTarget.id];
+        return next;
+      });
+      setRemoveTarget(null);
+      setFeedback({ type: 'ok', text: res.message });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not remove employee.',
+      });
+    } finally {
+      setRemovingEmp(false);
     }
   };
 
@@ -272,6 +392,22 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
       setFeedback({
         type: 'err',
         text: err instanceof Error ? err.message : 'Failed to post announcement.',
+      });
+    }
+  };
+
+  const handleDeleteAnnouncement = async (id: string, title: string) => {
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/admin/announcements/${id}`, token, {
+        method: 'DELETE',
+      });
+      setFeedback({ type: 'ok', text: `Removed announcement "${title}".` });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to remove announcement.',
       });
     }
   };
@@ -301,11 +437,111 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     }
   };
 
+  const handleDeleteDept = async (id: string, name: string) => {
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/admin/departments/${id}`, token, {
+        method: 'DELETE',
+      });
+      setFeedback({ type: 'ok', text: `Removed department "${name}".` });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to remove department.',
+      });
+    }
+  };
+
+  const handleCreateBranch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    try {
+      await apiFetch('/api/admin/branches', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: branchName,
+          city: branchCity,
+          address: branchAddress,
+          capacity: Number(branchCapacity) || 40,
+        }),
+      });
+      setBranchName('');
+      setBranchCity('');
+      setBranchAddress('');
+      setBranchCapacity(50);
+      setFeedback({ type: 'ok', text: 'Office branch added to company structure.' });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to add office branch.',
+      });
+    }
+  };
+
+  const handleDeleteBranch = async (id: string, name: string) => {
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/admin/branches/${id}`, token, {
+        method: 'DELETE',
+      });
+      setFeedback({ type: 'ok', text: `Removed office branch "${name}".` });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to remove office branch.',
+      });
+    }
+  };
+
+  const handleCreateHoliday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    try {
+      await apiFetch('/api/admin/holidays', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          date: holidayDate,
+          name: holidayName,
+          type: holidayType,
+        }),
+      });
+      setHolidayDate('');
+      setHolidayName('');
+      setHolidayType('COMPANY');
+      setFeedback({ type: 'ok', text: 'Holiday added to company calendar.' });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to add holiday.',
+      });
+    }
+  };
+
+  const handleDeleteHoliday = async (id: string, name: string) => {
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/admin/holidays/${id}`, token, {
+        method: 'DELETE',
+      });
+      setFeedback({ type: 'ok', text: `Removed holiday "${name}".` });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to remove holiday.',
+      });
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium text-blue-600 flex items-center gap-1.5">
+          <p className="text-xs font-medium text-teal-600 flex items-center gap-1.5">
             <Shield className="w-3.5 h-3.5" />
             Administrator Control Center
           </p>
@@ -316,7 +552,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         <button
           type="button"
           onClick={() => setShowAddModal(true)}
-          className="px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          className="px-4 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <UserPlus className="w-4 h-4" />
           Add Employee
@@ -335,7 +571,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         </div>
       )}
 
-      {/* Employee Management Table (Admin-Only Edit & Password Control) */}
+      {/* Employee Management Table (Admin-Only Edit, Password Reveal/Reset & Removal) */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
@@ -343,8 +579,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               Company Roster ({employees.length})
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Only Admin can edit employee profiles, compensation, WFH exemption,
-              and login passwords.
+              Admin can view or reset employee login passwords, update profiles, and
+              remove departed members from the portal.
             </p>
           </div>
         </div>
@@ -355,85 +591,149 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 <th className="py-3 px-4 font-semibold">Employee</th>
                 <th className="py-3 px-4 font-semibold">Department & Role</th>
                 <th className="py-3 px-4 font-semibold">Work Mode</th>
-                <th className="py-3 px-4 font-semibold">Login Status</th>
+                <th className="py-3 px-4 font-semibold">Login Password</th>
                 <th className="py-3 px-4 font-semibold text-right">Admin Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {employees.map((emp) => (
-                <tr key={emp.id} className="hover:bg-slate-50/70">
-                  <td className="py-3 px-4">
-                    <div className="flex items-center gap-3">
-                      <img
-                        src={emp.avatarUrl}
-                        alt={emp.fullName}
-                        referrerPolicy="no-referrer"
-                        className="w-8 h-8 rounded-full object-cover border border-slate-200"
-                      />
-                      <div>
-                        <p className="font-semibold text-slate-900">{emp.fullName}</p>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          {emp.employeeCode}
-                        </p>
+              {employees.map((emp) => {
+                const pwdState = revealedPasswords[emp.id];
+                const canRemove =
+                  emp.id !== currentUserId && emp.employeeCode !== 'ADMIN-001';
+
+                return (
+                  <tr key={emp.id} className="hover:bg-slate-50/70">
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={emp.avatarUrl}
+                          alt={emp.fullName}
+                          referrerPolicy="no-referrer"
+                          className="w-8 h-8 rounded-full object-cover border border-slate-200"
+                        />
+                        <div>
+                          <p className="font-semibold text-slate-900">{emp.fullName}</p>
+                          <p className="font-mono text-[11px] text-slate-500">
+                            {emp.employeeCode}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <p className="text-slate-900 font-medium">{emp.designation}</p>
-                    <p className="text-slate-500">
-                      {emp.department} · {emp.role}
-                    </p>
-                  </td>
-                  <td className="py-3 px-4">
-                    <span className="text-slate-800 font-medium">
-                      {emp.workMode}
-                    </span>
-                    <span className="block text-[11px] text-slate-500">
-                      {emp.isWfhExempt ? 'Geofence disabled' : 'Geofenced'}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4">
-                    <span
-                      className={`inline-block px-2 py-0.5 rounded border text-[11px] font-medium ${
-                        emp.loginEnabled
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : 'bg-amber-50 text-amber-800 border-amber-200'
-                      }`}
-                    >
-                      {emp.loginEnabled ? 'Password Set' : 'Needs Password'}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    <div className="inline-flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openEditEmployee(emp.id)}
-                        className="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-medium inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        Edit Profile
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPwdTarget(emp);
-                          setNewPwd('');
-                        }}
-                        className="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-medium inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        Password
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="py-3 px-4">
+                      <p className="text-slate-900 font-medium">{emp.designation}</p>
+                      <p className="text-slate-500">
+                        {emp.department} · {emp.role}
+                      </p>
+                    </td>
+                    <td className="py-3 px-4">
+                      <span className="text-slate-800 font-medium">{emp.workMode}</span>
+                      <span className="block text-[11px] text-slate-500">
+                        {emp.isWfhExempt ? 'Geofence disabled' : 'Geofenced'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-2">
+                        {pwdState?.visible ? (
+                          pwdState.loading ? (
+                            <span className="text-[11px] text-slate-500">
+                              Decrypting...
+                            </span>
+                          ) : pwdState.password ? (
+                            <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-slate-100 border border-slate-200">
+                              <span className="font-mono text-[11px] font-semibold text-slate-900 select-all">
+                                {pwdState.password}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopyPassword(pwdState.password!, emp.employeeCode)
+                                }
+                                title="Copy password"
+                                className="text-slate-500 hover:text-teal-700 cursor-pointer"
+                              >
+                                <Copy className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-amber-700">
+                              Not cached — reset to view
+                            </span>
+                          )
+                        ) : (
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-medium ${
+                              emp.loginEnabled
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {emp.loginEnabled ? '••••••••' : 'Needs Password'}
+                          </span>
+                        )}
+                        {emp.loginEnabled && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRevealPassword(emp)}
+                            className="px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                          >
+                            {pwdState?.visible ? (
+                              <>
+                                <EyeOff className="w-3 h-3" />
+                                Hide
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-3 h-3" />
+                                Show
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditEmployee(emp.id)}
+                          className="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPwdTarget(emp);
+                            setNewPwd('');
+                            setShowResetPwd(false);
+                          }}
+                          className="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          Reset
+                        </button>
+                        {canRemove && (
+                          <button
+                            type="button"
+                            onClick={() => setRemoveTarget(emp)}
+                            className="px-2.5 py-1.5 rounded-md border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Office Premises Geofence & Structure Controls */}
+      {/* Office Premises Geofence & Company Announcements */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <form
           onSubmit={handleSaveSettings}
@@ -441,13 +741,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         >
           <div className="flex items-center justify-between">
             <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-blue-600" />
+              <MapPin className="w-4 h-4 text-teal-600" />
               Office Premises Geofence (20m – 30m Circle)
             </h2>
             <button
               type="button"
               onClick={handleUseCurrentGpsForHq}
-              className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer"
+              className="text-xs font-semibold text-teal-600 hover:text-teal-700 flex items-center gap-1 whitespace-nowrap cursor-pointer"
             >
               <Navigation className="w-3.5 h-3.5" />
               Use My GPS
@@ -523,7 +823,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               <span className="font-medium text-slate-700">
                 Allowed Premises Circle Radius
               </span>
-              <span className="font-mono font-bold text-blue-600 tabular-nums">
+              <span className="font-mono font-bold text-teal-600 tabular-nums">
                 {radiusMeters} meters
               </span>
             </div>
@@ -534,7 +834,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               step={1}
               value={radiusMeters}
               onChange={(e) => setRadiusMeters(Number(e.target.value))}
-              className="w-full accent-blue-600"
+              className="w-full accent-teal-600"
             />
             <div className="flex justify-between text-[11px] text-slate-400 font-mono">
               <span>20m strict</span>
@@ -581,52 +881,161 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
           <button
             type="submit"
-            className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+            className="w-full py-2.5 px-4 rounded-lg bg-[#081116] hover:bg-slate-900 text-white text-xs font-semibold cursor-pointer"
           >
             Save Office Settings
           </button>
         </form>
 
+        {/* Announcements + Holidays Column */}
         <div className="space-y-6">
-          <form
-            onSubmit={handlePostAnnouncement}
-            className="bg-white border border-slate-200 rounded-xl p-6 space-y-3"
-          >
-            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
-              <Megaphone className="w-4 h-4 text-blue-600" />
-              Publish Company Announcement
-            </h2>
-            <input
-              type="text"
-              value={annTitle}
-              onChange={(e) => setAnnTitle(e.target.value)}
-              placeholder="Announcement headline..."
-              required
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-            />
-            <textarea
-              rows={2}
-              value={annBody}
-              onChange={(e) => setAnnBody(e.target.value)}
-              placeholder="Message for all employees..."
-              required
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-            />
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-            >
-              Post to Portal Home
-            </button>
-          </form>
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <form onSubmit={handlePostAnnouncement} className="space-y-3">
+              <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+                <Megaphone className="w-4 h-4 text-teal-600" />
+                Company Announcements
+              </h2>
+              <input
+                type="text"
+                value={annTitle}
+                onChange={(e) => setAnnTitle(e.target.value)}
+                placeholder="Announcement headline..."
+                required
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+              <textarea
+                rows={2}
+                value={annBody}
+                onChange={(e) => setAnnBody(e.target.value)}
+                placeholder="Message for all employees..."
+                required
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Post to Portal Home
+              </button>
+            </form>
 
-          <form
-            onSubmit={handleCreateDept}
-            className="bg-white border border-slate-200 rounded-xl p-6 space-y-3"
-          >
+            {announcements.length > 0 && (
+              <div className="pt-3 border-t border-slate-100 space-y-2 max-h-44 overflow-y-auto">
+                {announcements.map((ann) => (
+                  <div
+                    key={ann.id}
+                    className="flex items-start justify-between gap-3 p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 truncate">
+                        {ann.title}
+                      </p>
+                      <p className="text-[11px] text-slate-500 line-clamp-1">
+                        {ann.body}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteAnnouncement(ann.id, ann.title)}
+                      className="px-2 py-1 rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-700 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Holidays Add & Remove */}
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <form onSubmit={handleCreateHoliday} className="space-y-3">
+              <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-teal-600" />
+                Company Holidays ({holidays.length})
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="date"
+                  value={holidayDate}
+                  onChange={(e) => setHolidayDate(e.target.value)}
+                  required
+                  className="px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+                <input
+                  type="text"
+                  value={holidayName}
+                  onChange={(e) => setHolidayName(e.target.value)}
+                  placeholder="Holiday name..."
+                  required
+                  className="px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+                <select
+                  value={holidayType}
+                  onChange={(e) =>
+                    setHolidayType(
+                      e.target.value as 'NATIONAL' | 'COMPANY' | 'OPTIONAL'
+                    )
+                  }
+                  className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="NATIONAL">NATIONAL</option>
+                  <option value="COMPANY">COMPANY</option>
+                  <option value="OPTIONAL">OPTIONAL</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Holiday
+              </button>
+            </form>
+
+            {holidays.length > 0 && (
+              <div className="pt-3 border-t border-slate-100 space-y-2 max-h-48 overflow-y-auto">
+                {holidays.map((hol) => (
+                  <div
+                    key={hol.id}
+                    className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 text-xs"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-mono text-[11px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md shrink-0 tabular-nums">
+                        {hol.date}
+                      </span>
+                      <span className="font-medium text-slate-900 truncate">
+                        {hol.name}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                        {hol.type}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteHoliday(hol.id, hol.name)}
+                      className="px-2 py-1 rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-700 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Organization Structure: Departments & Office Branches */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Departments */}
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <form onSubmit={handleCreateDept} className="space-y-3">
             <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-blue-600" />
-              Add Office Department
+              <Building2 className="w-4 h-4 text-teal-600" />
+              Org Departments ({departments.length})
             </h2>
             <div className="grid grid-cols-3 gap-2">
               <input
@@ -655,12 +1064,130 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Add Department
             </button>
           </form>
+
+          {departments.length > 0 && (
+            <div className="pt-3 border-t border-slate-100 space-y-2 max-h-52 overflow-y-auto">
+              {departments.map((dept) => (
+                <div
+                  key={dept.id}
+                  className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-900 truncate">
+                      {dept.name}{' '}
+                      <span className="font-mono text-[11px] text-slate-500">
+                        ({dept.code})
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {dept.floorZone}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteDept(dept.id, dept.name)}
+                    className="px-2 py-1 rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-700 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Office Branches */}
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <form onSubmit={handleCreateBranch} className="space-y-3">
+            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-teal-600" />
+              Office Branches ({branches.length})
+            </h2>
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={branchName}
+                onChange={(e) => setBranchName(e.target.value)}
+                placeholder="Branch name"
+                required
+                className="col-span-2 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+              <input
+                type="text"
+                value={branchCity}
+                onChange={(e) => setBranchCity(e.target.value)}
+                placeholder="City"
+                required
+                className="px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={branchAddress}
+                onChange={(e) => setBranchAddress(e.target.value)}
+                placeholder="Branch address"
+                className="col-span-2 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+              <input
+                type="number"
+                min={1}
+                value={branchCapacity}
+                onChange={(e) => setBranchCapacity(Number(e.target.value))}
+                placeholder="Seats"
+                className="px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Branch
+            </button>
+          </form>
+
+          {branches.length > 0 && (
+            <div className="pt-3 border-t border-slate-100 space-y-2 max-h-52 overflow-y-auto">
+              {branches.map((br) => (
+                <div
+                  key={br.id}
+                  className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-900 truncate">
+                      {br.name}{' '}
+                      <span className="text-[11px] font-normal text-slate-500">
+                        · {br.city} ({br.capacity} seats)
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">{br.address}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={branches.length <= 1}
+                    onClick={() => handleDeleteBranch(br.id, br.name)}
+                    title={
+                      branches.length <= 1
+                        ? 'At least one branch must remain active'
+                        : 'Remove branch'
+                    }
+                    className="px-2 py-1 rounded-md border border-red-200 bg-white hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed text-red-700 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -704,17 +1231,31 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 <label className="block font-medium text-slate-700 mb-1">
                   Initial Password
                 </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  placeholder="Min 6 characters"
-                  value={newEmp.password}
-                  onChange={(e) =>
-                    setNewEmp({ ...newEmp, password: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                />
+                <div className="relative">
+                  <input
+                    type={showNewEmpPwd ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    placeholder="Min 6 characters"
+                    value={newEmp.password}
+                    onChange={(e) =>
+                      setNewEmp({ ...newEmp, password: e.target.value })
+                    }
+                    className="w-full px-3 py-2 pr-9 border border-slate-300 rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewEmpPwd((v) => !v)}
+                    aria-label={showNewEmpPwd ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showNewEmpPwd ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
@@ -738,9 +1279,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   type="email"
                   required
                   value={newEmp.email}
-                  onChange={(e) =>
-                    setNewEmp({ ...newEmp, email: e.target.value })
-                  }
+                  onChange={(e) => setNewEmp({ ...newEmp, email: e.target.value })}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                 />
               </div>
@@ -847,7 +1386,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 onChange={(e) =>
                   setNewEmp({ ...newEmp, isWfhExempt: e.target.checked })
                 }
-                className="rounded border-slate-300 text-blue-600"
+                className="rounded border-slate-300 accent-teal-600"
               />
               Disable office premises geofence check for this employee (Permanent WFH)
             </label>
@@ -862,7 +1401,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
               >
                 Create Employee
               </button>
@@ -880,7 +1419,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           >
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs font-mono text-blue-600">
+                <p className="text-xs font-mono text-teal-600">
                   Editing {editingEmp.employeeCode}
                 </p>
                 <h3 className="font-display text-lg font-bold text-slate-900">
@@ -1091,7 +1630,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 onChange={(e) =>
                   setEditingEmp({ ...editingEmp, isWfhExempt: e.target.checked })
                 }
-                className="rounded border-slate-300 text-blue-600"
+                className="rounded border-slate-300 accent-teal-600"
               />
               Disable premises geofence check for this employee (Permanent WFH)
             </label>
@@ -1106,7 +1645,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-[#081116] hover:bg-slate-900 text-white text-xs font-semibold cursor-pointer"
               >
                 Save Changes
               </button>
@@ -1141,15 +1680,29 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               </span>
               .
             </p>
-            <input
-              type="password"
-              required
-              minLength={6}
-              placeholder="New password (min 6 characters)"
-              value={newPwd}
-              onChange={(e) => setNewPwd(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-            />
+            <div className="relative">
+              <input
+                type={showResetPwd ? 'text' : 'password'}
+                required
+                minLength={6}
+                placeholder="New password (min 6 characters)"
+                value={newPwd}
+                onChange={(e) => setNewPwd(e.target.value)}
+                className="w-full px-3 py-2 pr-9 text-sm border border-slate-300 rounded-lg"
+              />
+              <button
+                type="button"
+                onClick={() => setShowResetPwd((v) => !v)}
+                aria-label={showResetPwd ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                {showResetPwd ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1160,12 +1713,59 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
               >
                 Update Password
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Remove Employee Confirmation Modal */}
+      {removeTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-sm w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-slate-900">
+                Remove Employee
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRemoveTarget(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Remove{' '}
+              <span className="font-semibold text-slate-900">
+                {removeTarget.fullName}
+              </span>{' '}
+              (<span className="font-mono">{removeTarget.employeeCode}</span>) from
+              the company portal? Their login access will be revoked and assigned
+              company assets will be returned to available inventory.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRemoveTarget(null)}
+                disabled={removingEmp}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRemoveEmployee}
+                disabled={removingEmp}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+              >
+                {removingEmp ? 'Removing...' : 'Confirm Remove'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

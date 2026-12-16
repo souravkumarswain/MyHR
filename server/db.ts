@@ -30,6 +30,7 @@ export interface StoredEmployee {
   id: string;
   employeeCode: string;
   passwordHash: string;
+  passwordVault?: string;
   fullName: string;
   email: string;
   personalEmail: string;
@@ -82,6 +83,58 @@ export interface MultiCompanyStore {
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'myhr-db.json');
+const VAULT_KEY_FILE = path.join(DATA_DIR, '.vault-key');
+
+function getVaultKey(): Buffer {
+  const envKey = process.env.PASSWORD_VAULT_KEY?.trim();
+  if (envKey) {
+    return crypto.createHash('sha256').update(envKey).digest();
+  }
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (fs.existsSync(VAULT_KEY_FILE)) {
+    const raw = fs.readFileSync(VAULT_KEY_FILE, 'utf-8').trim();
+    if (/^[0-9a-f]{64}$/i.test(raw)) {
+      return Buffer.from(raw, 'hex');
+    }
+  }
+  const generated = crypto.randomBytes(32);
+  fs.writeFileSync(VAULT_KEY_FILE, generated.toString('hex'), { mode: 0o600 });
+  return generated;
+}
+
+export function encryptPasswordVault(password: string): string {
+  const key = getVaultKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(password, 'utf-8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptPasswordVault(vault?: string): string | null {
+  if (!vault) return null;
+  const parts = vault.split(':');
+  if (parts.length !== 3) return null;
+  try {
+    const [ivHex, tagHex, dataHex] = parts;
+    const key = getVaultKey();
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      key,
+      Buffer.from(ivHex, 'hex')
+    );
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(dataHex, 'hex')),
+      decipher.final(),
+    ]);
+    return decrypted.toString('utf-8');
+  } catch {
+    return null;
+  }
+}
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -1048,6 +1101,7 @@ export function createNewCompanyWorkspace(params: {
         id: adminId,
         employeeCode: 'ADMIN-001',
         passwordHash: hashPassword(params.adminPassword.trim()),
+        passwordVault: encryptPasswordVault(params.adminPassword.trim()),
         fullName: params.adminName.trim().slice(0, 80),
         email: params.adminEmail.trim().slice(0, 120),
         personalEmail: params.adminEmail.trim().slice(0, 120),

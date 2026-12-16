@@ -6,6 +6,8 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import {
   createNewCompanyWorkspace,
+  decryptPasswordVault,
+  encryptPasswordVault,
   findCompanyExact,
   getCompanyByIdOrCode,
   getDb,
@@ -322,13 +324,16 @@ async function startServer() {
       return;
     }
 
-    const chosenHash = hashPassword(password.trim());
+    const trimmedPwd = password.trim();
+    const chosenHash = hashPassword(trimmedPwd);
     adminUser.passwordHash = chosenHash;
+    adminUser.passwordVault = encryptPasswordVault(trimmedPwd);
 
     if (applyToStarterRoster) {
       for (const emp of db.employees) {
         if (!emp.passwordHash) {
-          emp.passwordHash = hashPassword(password.trim());
+          emp.passwordHash = hashPassword(trimmedPwd);
+          emp.passwordVault = encryptPasswordVault(trimmedPwd);
         }
       }
     }
@@ -1053,6 +1058,7 @@ async function startServer() {
       id: `emp_${Date.now()}`,
       employeeCode: code,
       passwordHash: hashPassword(body.password.trim()),
+      passwordVault: encryptPasswordVault(body.password.trim()),
       fullName: body.fullName.trim().slice(0, 80),
       email: body.email.trim().slice(0, 120),
       personalEmail: (body.personalEmail || body.email).trim().slice(0, 120),
@@ -1222,6 +1228,34 @@ async function startServer() {
     }
   );
 
+  // ADMIN-ONLY: Reveal an employee's stored password (decrypted from Admin vault)
+  app.get(
+    '/api/admin/employees/:id/password',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const emp = db.employees.find((e) => e.id === req.params.id);
+      if (!emp) {
+        res.status(404).json({ error: 'Employee not found.' });
+        return;
+      }
+      let revealed = decryptPasswordVault(emp.passwordVault);
+      if (
+        !revealed &&
+        db.companyCode === 'MYHR' &&
+        emp.employeeCode === 'ADMIN-001' &&
+        process.env.ADMIN_PASSCODE?.trim()
+      ) {
+        revealed = process.env.ADMIN_PASSCODE.trim();
+      }
+      res.json({
+        employeeCode: emp.employeeCode,
+        password: revealed,
+      });
+    }
+  );
+
   // ADMIN-ONLY: Reset / update an employee's password
   app.put(
     '/api/admin/employees/:id/password',
@@ -1242,10 +1276,64 @@ async function startServer() {
         return;
       }
 
-      db.employees[idx].passwordHash = hashPassword(newPassword.trim());
+      const trimmed = newPassword.trim();
+      db.employees[idx].passwordHash = hashPassword(trimmed);
+      db.employees[idx].passwordVault = encryptPasswordVault(trimmed);
       saveDb(db);
       res.json({
         message: `Password updated for ${db.employees[idx].fullName} (${db.employees[idx].employeeCode}).`,
+      });
+    }
+  );
+
+  // ADMIN-ONLY: Remove an employee from the company portal
+  app.delete(
+    '/api/admin/employees/:id',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const targetId = req.params.id;
+      const idx = db.employees.findIndex((e) => e.id === targetId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Employee not found.' });
+        return;
+      }
+      const target = db.employees[idx];
+      if (target.id === req.currentUser!.id) {
+        res.status(400).json({ error: 'You cannot remove your own active Admin account.' });
+        return;
+      }
+      if (target.employeeCode === 'ADMIN-001') {
+        res.status(400).json({ error: 'Primary company administrator cannot be removed.' });
+        return;
+      }
+
+      db.employees.splice(idx, 1);
+      // Clean up manager links & assigned assets
+      db.employees.forEach((emp) => {
+        if (emp.reportingManagerId === targetId) {
+          emp.reportingManagerId = null;
+        }
+      });
+      db.departments.forEach((dept) => {
+        if (dept.headEmployeeId === targetId) {
+          dept.headEmployeeId = null;
+          dept.headName = 'Unassigned';
+        }
+      });
+      db.assets.forEach((ast) => {
+        if (ast.assignedToId === targetId) {
+          ast.assignedToId = null;
+          ast.assignedToName = null;
+          ast.assignedDate = null;
+          ast.status = 'AVAILABLE';
+        }
+      });
+
+      saveDb(db);
+      res.json({
+        message: `Removed ${target.fullName} (${target.employeeCode}) from the portal.`,
       });
     }
   );
@@ -1387,6 +1475,113 @@ async function startServer() {
       db.holidays.sort((a, b) => a.date.localeCompare(b.date));
       saveDb(db);
       res.status(201).json({ holiday });
+    }
+  );
+
+  app.delete(
+    '/api/admin/announcements/:id',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.announcements.findIndex((a) => a.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Announcement not found.' });
+        return;
+      }
+      db.announcements.splice(idx, 1);
+      saveDb(db);
+      res.json({ ok: true });
+    }
+  );
+
+  app.delete(
+    '/api/admin/departments/:id',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.departments.findIndex((d) => d.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Department not found.' });
+        return;
+      }
+      db.departments.splice(idx, 1);
+      saveDb(db);
+      res.json({ ok: true });
+    }
+  );
+
+  app.post(
+    '/api/admin/branches',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const { name, city, address, capacity, facilities } = req.body as {
+        name?: string;
+        city?: string;
+        address?: string;
+        capacity?: number;
+        facilities?: string[];
+      };
+      if (!name?.trim() || !city?.trim()) {
+        res.status(400).json({ error: 'Branch name and city are required.' });
+        return;
+      }
+      const cleanFacilities = Array.isArray(facilities)
+        ? facilities.map((f) => String(f).trim()).filter(Boolean).slice(0, 6)
+        : ['Workstations', 'Meeting Rooms'];
+      const branch = {
+        id: `br_${Date.now()}`,
+        name: name.trim().slice(0, 80),
+        city: city.trim().slice(0, 50),
+        address: (address || db.settings.address).trim().slice(0, 200),
+        capacity: Math.max(1, Math.min(5000, Number(capacity) || 40)),
+        facilities: cleanFacilities.length > 0 ? cleanFacilities : ['Office Space'],
+        isHeadquarters: false,
+      };
+      db.branches.push(branch);
+      saveDb(db);
+      res.status(201).json({ branch });
+    }
+  );
+
+  app.delete(
+    '/api/admin/branches/:id',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.branches.findIndex((b) => b.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Office branch not found.' });
+        return;
+      }
+      if (db.branches.length <= 1) {
+        res.status(400).json({ error: 'At least one office branch must remain active.' });
+        return;
+      }
+      db.branches.splice(idx, 1);
+      saveDb(db);
+      res.json({ ok: true });
+    }
+  );
+
+  app.delete(
+    '/api/admin/holidays/:id',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.holidays.findIndex((h) => h.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Holiday not found.' });
+        return;
+      }
+      db.holidays.splice(idx, 1);
+      saveDb(db);
+      res.json({ ok: true });
     }
   );
 

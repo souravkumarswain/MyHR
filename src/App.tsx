@@ -89,6 +89,7 @@ export default function App() {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [branches, setBranches] = useState<OfficeBranch[]>([]);
   const [holidays, setHolidays] = useState<Holiday[]>([]);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
 
   const [activeNav, setActiveNav] = useState<NavSection>('home');
   const [subTabHint, setSubTabHint] = useState<string | undefined>(undefined);
@@ -130,6 +131,7 @@ export default function App() {
           departments: Department[];
           branches: OfficeBranch[];
           holidays: Holiday[];
+          announcements: Announcement[];
         }>('/api/structure', authToken),
       ]);
 
@@ -143,6 +145,7 @@ export default function App() {
       setDepartments(structRes.departments);
       setBranches(structRes.branches);
       setHolidays(structRes.holidays);
+      setAnnouncements(structRes.announcements || []);
     } catch {
       setToken(null);
       setUser(null);
@@ -300,7 +303,7 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
+        <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto sidebar-scroll">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeNav === item.id;
@@ -350,7 +353,7 @@ export default function App() {
             className="fixed inset-0 bg-slate-950/60"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-64 max-w-[80vw] bg-slate-950 text-white flex flex-col h-full z-10">
+          <aside className="relative w-64 max-w-[80vw] bg-[#081116] text-white flex flex-col h-full z-10">
             <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
               <span className="font-display font-bold text-lg">MyHR</span>
               <button
@@ -361,7 +364,7 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+            <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto sidebar-scroll">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeNav === item.id;
@@ -524,8 +527,12 @@ export default function App() {
           {activeNav === 'admin' && user.role === 'ADMIN' && (
             <AdminConsole
               token={token}
+              currentUserId={user.id}
               employees={employees}
               departments={departments}
+              branches={branches}
+              holidays={holidays}
+              announcements={announcements}
               settings={settings}
               onRefresh={() => loadWorkspace(token)}
             />
