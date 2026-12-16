@@ -1,0 +1,6 @@
+{
+  "name": "MyHr",
+  "description": "Modern company HR portal for employee records, geofenced attendance, leave management, WFH requests, and payroll slips.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

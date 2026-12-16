@@ -1,0 +1,2058 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import path from 'node:path';
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import {
+  createNewCompanyWorkspace,
+  findCompanyExact,
+  getCompanyByIdOrCode,
+  getDb,
+  getLocalDateStr,
+  getStore,
+  getTimeStr,
+  hashPassword,
+  haversineMeters,
+  isWfhAllowedForDate,
+  parseTimeMinutes,
+  saveDb,
+  toPrivateEmployee,
+  toPublicEmployee,
+  verifyPassword,
+} from './server/db.ts';
+import type { DatabaseState, StoredEmployee } from './server/db.ts';
+import { generateMonthlyAttendanceWorkbook } from './server/excel.ts';
+import type {
+  AssetCategory,
+  CandidateStage,
+  ExpenseCategory,
+  LeaveBalance,
+  LeaveType,
+  Role,
+  TicketCategory,
+  WorkMode,
+} from './src/types.ts';
+
+const PORT = 3000;
+const SESSION_SECRET =
+  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+
+interface TokenPayload {
+  uid: string;
+  cid: string;
+  role: Role;
+  exp: number;
+}
+
+interface AuthedRequest extends Request {
+  currentUser?: StoredEmployee;
+  company?: DatabaseState;
+}
+
+function signToken(payload: TokenPayload): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyToken(token: string): TokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf-8');
+  const expBuf = Buffer.from(expectedSig, 'utf-8');
+  if (sigBuf.length !== expBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf-8')
+    ) as TokenPayload;
+    if (!parsed.uid || !parsed.exp || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const payload = verifyToken(token);
+  if (!payload) {
+    res.status(401).json({ error: 'Invalid or expired session token.' });
+    return;
+  }
+  const db = findCompanyExact(payload.cid) || getDb();
+  const user = db.employees.find((e) => e.id === payload.uid && e.status === 'ACTIVE');
+  if (!user) {
+    res.status(401).json({ error: 'Account is inactive or not found.' });
+    return;
+  }
+  req.currentUser = user;
+  req.company = db;
+  next();
+}
+
+function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.currentUser || req.currentUser.role !== 'ADMIN') {
+    res.status(403).json({ error: 'Administrator privileges required.' });
+    return;
+  }
+  next();
+}
+
+function requireHrOrAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (
+    !req.currentUser ||
+    (req.currentUser.role !== 'ADMIN' && req.currentUser.role !== 'HR')
+  ) {
+    res.status(403).json({ error: 'HR or Administrator privileges required.' });
+    return;
+  }
+  next();
+}
+
+function computeLeaveBalance(db: DatabaseState, employeeId: string): LeaveBalance {
+  const approvedLeaves = db.leaveRequests.filter(
+    (l) => l.employeeId === employeeId && l.status === 'APPROVED'
+  );
+  const sumDays = (type: LeaveType) =>
+    approvedLeaves
+      .filter((l) => l.leaveType === type)
+      .reduce((acc, l) => acc + l.days, 0);
+
+  const now = new Date();
+  const monthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const wfhUsedThisMonth = db.attendance.filter(
+    (a) =>
+      a.employeeId === employeeId &&
+      a.date.startsWith(monthPrefix) &&
+      (a.status === 'WFH' || a.isWfh)
+  ).length;
+
+  return {
+    casualTotal: 12,
+    casualUsed: sumDays('CASUAL'),
+    sickTotal: 8,
+    sickUsed: sumDays('SICK'),
+    earnedTotal: 15,
+    earnedUsed: sumDays('EARNED'),
+    wfhUsedThisMonth,
+  };
+}
+
+function daysBetweenInclusive(startStr: string, endStr: string): number {
+  const start = new Date(`${startStr}T00:00:00`);
+  const end = new Date(`${endStr}T00:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 0;
+  const diff = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
+  return diff > 0 ? diff : 0;
+}
+
+const AVATAR_POOL = [
+  '/src/assets/images/avatar_emp_1_1797263256763.jpg',
+  '/src/assets/images/avatar_emp_2_1797263258087.jpg',
+  '/src/assets/images/avatar_emp_3_1797263257470.jpg',
+  '/src/assets/images/avatar_emp_4_1797263257423.jpg',
+];
+
+async function startServer() {
+  const app = express();
+  const httpServer = http.createServer(app);
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  // Bootstrap status for first-run admin setup + public list of registered companies
+  app.get('/api/auth/bootstrap-status', (_req, res) => {
+    const store = getStore();
+    const db = store.companies[0];
+    const adminUser = db.employees.find((e) => e.employeeCode === 'ADMIN-001');
+    const hasEnvAdminPasscode = Boolean(process.env.ADMIN_PASSCODE?.trim());
+    const needsAdminSetup =
+      !hasEnvAdminPasscode && (!adminUser || !adminUser.passwordHash);
+    res.json({
+      needsAdminSetup,
+      hasEnvAdminPasscode,
+      companyName: db.settings.companyName,
+      headquartersName: db.settings.headquartersName,
+      companies: store.companies.map((c) => ({
+        id: c.id,
+        companyCode: c.companyCode,
+        companyName: c.settings.companyName,
+        headquartersName: c.settings.headquartersName,
+      })),
+    });
+  });
+
+  // Register a brand-new company workspace on the shared MyHR platform
+  app.post('/api/companies/register', (req, res) => {
+    const {
+      companyCode,
+      companyName,
+      headquartersName,
+      address,
+      adminName,
+      adminEmail,
+      adminPassword,
+      latitude,
+      longitude,
+    } = req.body as {
+      companyCode?: string;
+      companyName?: string;
+      headquartersName?: string;
+      address?: string;
+      adminName?: string;
+      adminEmail?: string;
+      adminPassword?: string;
+      latitude?: number;
+      longitude?: number;
+    };
+
+    if (
+      !companyCode?.trim() ||
+      !/^[A-Za-z0-9_-]{2,16}$/.test(companyCode.trim())
+    ) {
+      res.status(400).json({
+        error: 'Company code must be 2–16 letters or numbers (e.g. ACME, NOVA).',
+      });
+      return;
+    }
+    if (!companyName?.trim() || !adminName?.trim() || !adminEmail?.trim()) {
+      res.status(400).json({
+        error: 'Company name, administrator name, and work email are required.',
+      });
+      return;
+    }
+    if (typeof adminPassword !== 'string' || adminPassword.trim().length < 6) {
+      res.status(400).json({
+        error: 'Administrator password must be at least 6 characters.',
+      });
+      return;
+    }
+
+    if (findCompanyExact(companyCode.trim())) {
+      res.status(409).json({
+        error: `Company code ${companyCode.trim().toUpperCase()} is already registered.`,
+      });
+      return;
+    }
+
+    const workspace = createNewCompanyWorkspace({
+      companyCode: companyCode.trim(),
+      companyName: companyName.trim(),
+      headquartersName: headquartersName?.trim() || `${companyName.trim()} HQ`,
+      address: address?.trim() || 'Corporate Headquarters',
+      adminName: adminName.trim(),
+      adminEmail: adminEmail.trim(),
+      adminPassword: adminPassword.trim(),
+      latitude,
+      longitude,
+    });
+
+    const adminUser = workspace.employees[0];
+    const token = signToken({
+      uid: adminUser.id,
+      cid: workspace.id,
+      role: adminUser.role,
+      exp: Date.now() + TOKEN_TTL_MS,
+    });
+
+    res.status(201).json({
+      token,
+      user: toPrivateEmployee(workspace, adminUser, true),
+      settings: workspace.settings,
+    });
+  });
+
+  // One-time atomic first-run admin claim
+  app.post('/api/auth/claim-admin', (req, res) => {
+    const db = getDb();
+    const hasEnvAdminPasscode = Boolean(process.env.ADMIN_PASSCODE?.trim());
+    const adminUser = db.employees.find((e) => e.employeeCode === 'ADMIN-001');
+
+    if (hasEnvAdminPasscode || (adminUser && adminUser.passwordHash)) {
+      res.status(409).json({
+        error: 'Administrator credentials are already configured.',
+      });
+      return;
+    }
+
+    const {
+      password,
+      companyName,
+      headquartersName,
+      latitude,
+      longitude,
+      applyToStarterRoster,
+    } = req.body as {
+      password?: string;
+      companyName?: string;
+      headquartersName?: string;
+      latitude?: number;
+      longitude?: number;
+      applyToStarterRoster?: boolean;
+    };
+
+    if (typeof password !== 'string' || password.trim().length < 6) {
+      res.status(400).json({
+        error: 'Please choose an administrator password of at least 6 characters.',
+      });
+      return;
+    }
+
+    if (!adminUser) {
+      res.status(500).json({ error: 'Default administrator profile missing.' });
+      return;
+    }
+
+    const chosenHash = hashPassword(password.trim());
+    adminUser.passwordHash = chosenHash;
+
+    if (applyToStarterRoster) {
+      for (const emp of db.employees) {
+        if (!emp.passwordHash) {
+          emp.passwordHash = hashPassword(password.trim());
+        }
+      }
+    }
+
+    if (typeof companyName === 'string' && companyName.trim().length > 1) {
+      db.settings.companyName = companyName.trim().slice(0, 80);
+    }
+    if (typeof headquartersName === 'string' && headquartersName.trim().length > 1) {
+      db.settings.headquartersName = headquartersName.trim().slice(0, 80);
+    }
+    if (
+      typeof latitude === 'number' &&
+      Number.isFinite(latitude) &&
+      latitude >= -90 &&
+      latitude <= 90 &&
+      typeof longitude === 'number' &&
+      Number.isFinite(longitude) &&
+      longitude >= -180 &&
+      longitude <= 180
+    ) {
+      db.settings.latitude = latitude;
+      db.settings.longitude = longitude;
+    }
+
+    saveDb(db);
+
+    const token = signToken({
+      uid: adminUser.id,
+      cid: db.id,
+      role: adminUser.role,
+      exp: Date.now() + TOKEN_TTL_MS,
+    });
+
+    res.json({
+      token,
+      user: toPrivateEmployee(db, adminUser, true),
+      settings: db.settings,
+    });
+  });
+
+  // ID + Password login (scoped by Company Code)
+  app.post('/api/auth/login', (req, res) => {
+    const { companyCode, employeeCode, password } = req.body as {
+      companyCode?: string;
+      employeeCode?: string;
+      password?: string;
+    };
+
+    if (
+      typeof employeeCode !== 'string' ||
+      typeof password !== 'string' ||
+      !employeeCode.trim() ||
+      !password
+    ) {
+      res.status(400).json({ error: 'Employee ID and password are required.' });
+      return;
+    }
+
+    const db = companyCode?.trim()
+      ? findCompanyExact(companyCode.trim())
+      : getCompanyByIdOrCode();
+
+    if (!db) {
+      res.status(404).json({
+        error: `Company workspace "${companyCode?.trim().toUpperCase()}" not found.`,
+      });
+      return;
+    }
+
+    const normalizedCode = employeeCode.trim().toUpperCase();
+    const user = db.employees.find(
+      (e) => e.employeeCode.toUpperCase() === normalizedCode
+    );
+
+    if (!user || user.status !== 'ACTIVE') {
+      res.status(401).json({ error: 'Invalid Employee ID or password.' });
+      return;
+    }
+
+    let valid = false;
+    const envAdminPass = process.env.ADMIN_PASSCODE?.trim();
+    if (
+      db.companyCode === 'MYHR' &&
+      user.employeeCode === 'ADMIN-001' &&
+      envAdminPass
+    ) {
+      const a = Buffer.from(password, 'utf-8');
+      const b = Buffer.from(envAdminPass, 'utf-8');
+      valid = a.length === b.length && crypto.timingSafeEqual(a, b);
+    } else if (user.passwordHash) {
+      valid = verifyPassword(password, user.passwordHash);
+    }
+
+    if (!valid) {
+      res.status(401).json({
+        error:
+          user.passwordHash ||
+          (db.companyCode === 'MYHR' &&
+            user.employeeCode === 'ADMIN-001' &&
+            envAdminPass)
+            ? 'Invalid Employee ID or password.'
+            : 'Password not yet configured for this ID. Ask Admin to set a password.',
+      });
+      return;
+    }
+
+    const token = signToken({
+      uid: user.id,
+      cid: db.id,
+      role: user.role,
+      exp: Date.now() + TOKEN_TTL_MS,
+    });
+
+    res.json({
+      token,
+      user: toPrivateEmployee(db, user, true),
+      settings: db.settings,
+    });
+  });
+
+  // Authenticated session info
+  app.get('/api/me', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const todayStr = getLocalDateStr();
+    const todayAttendance =
+      db.attendance.find(
+        (a) => a.employeeId === user.id && a.date === todayStr
+      ) || null;
+    const isWfhAllowedToday = isWfhAllowedForDate(db, user, todayStr);
+
+    res.json({
+      user: toPrivateEmployee(db, user, true),
+      settings: db.settings,
+      leaveBalance: computeLeaveBalance(db, user.id),
+      todayAttendance,
+      isWfhAllowedToday,
+    });
+  });
+
+  // Dashboard snapshot
+  app.get('/api/dashboard', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const todayStr = getLocalDateStr();
+    const publicTeam = db.employees
+      .filter((e) => e.status === 'ACTIVE')
+      .map((e) => toPublicEmployee(db, e));
+
+    const counts = {
+      totalActive: publicTeam.length,
+      inOffice: publicTeam.filter((e) => e.todayStatus === 'IN_OFFICE').length,
+      wfh: publicTeam.filter((e) => e.todayStatus === 'WFH').length,
+      onLeave: publicTeam.filter((e) => e.todayStatus === 'ON_LEAVE').length,
+      notInYet: publicTeam.filter((e) => e.todayStatus === 'NOT_IN_YET').length,
+      checkedOut: publicTeam.filter((e) => e.todayStatus === 'CHECKED_OUT').length,
+    };
+
+    const canReview = user.role === 'ADMIN' || user.role === 'HR';
+    const pendingLeavesCount = canReview
+      ? db.leaveRequests.filter((l) => l.status === 'PENDING').length
+      : db.leaveRequests.filter(
+          (l) => l.employeeId === user.id && l.status === 'PENDING'
+        ).length;
+    const pendingWfhCount = canReview
+      ? db.wfhRequests.filter((w) => w.status === 'PENDING').length
+      : db.wfhRequests.filter(
+          (w) => w.employeeId === user.id && w.status === 'PENDING'
+        ).length;
+
+    const upcomingHolidays = db.holidays
+      .filter((h) => h.date >= todayStr)
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, 4);
+
+    res.json({
+      counts,
+      pendingLeavesCount,
+      pendingWfhCount,
+      announcements: db.announcements.slice(0, 6),
+      upcomingHolidays,
+      teamSnapshot: publicTeam,
+    });
+  });
+
+  // Public employee directory (NEVER returns salary, bank, PAN, UAN, or passwordHash)
+  app.get('/api/employees', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const list = db.employees.map((e) => toPublicEmployee(db, e));
+    res.json({ employees: list });
+  });
+
+  // Individual employee details: full private+salary ONLY for self or Admin; otherwise public only
+  app.get('/api/employees/:id', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const target = db.employees.find((e) => e.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Employee not found.' });
+      return;
+    }
+    const requester = req.currentUser!;
+    const canSeePrivate =
+      requester.id === target.id || requester.role === 'ADMIN';
+    if (canSeePrivate) {
+      res.json({ employee: toPrivateEmployee(db, target, true), isPrivateView: true });
+      return;
+    }
+    res.json({ employee: toPublicEmployee(db, target), isPrivateView: false });
+  });
+
+  // Attendance Check-In (enforces 20-30m geofence unless WFH exempt/approved)
+  app.post('/api/attendance/check-in', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const todayStr = getLocalDateStr();
+    const nowTime = getTimeStr();
+
+    const existing = db.attendance.find(
+      (a) => a.employeeId === user.id && a.date === todayStr
+    );
+    if (existing && existing.checkInTime) {
+      res.status(400).json({ error: 'You have already checked in today.' });
+      return;
+    }
+
+    const wfhAllowed = isWfhAllowedForDate(db, user, todayStr);
+    const { latitude, longitude } = req.body as {
+      latitude?: number;
+      longitude?: number;
+    };
+
+    let distanceMeters: number | null = null;
+    if (!wfhAllowed) {
+      if (
+        typeof latitude !== 'number' ||
+        typeof longitude !== 'number' ||
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude)
+      ) {
+        res.status(400).json({
+          error:
+            'GPS location is required to verify you are inside the office premises.',
+        });
+        return;
+      }
+
+      distanceMeters = haversineMeters(
+        latitude,
+        longitude,
+        db.settings.latitude,
+        db.settings.longitude
+      );
+
+      if (distanceMeters > db.settings.radiusMeters) {
+        res.status(403).json({
+          error: `Check-in blocked: you are ${distanceMeters}m away from ${db.settings.headquartersName} (allowed circle: ${db.settings.radiusMeters}m).`,
+          distanceMeters,
+          radiusMeters: db.settings.radiusMeters,
+        });
+        return;
+      }
+    }
+
+    const nowMins = parseTimeMinutes(nowTime);
+    const cutoffMins = parseTimeMinutes(db.settings.lateCutoffTime);
+    const lateMinutes = nowMins > cutoffMins ? nowMins - cutoffMins : 0;
+
+    const status = wfhAllowed
+      ? 'WFH'
+      : lateMinutes > 0
+      ? 'LATE'
+      : 'PRESENT';
+
+    const notes = wfhAllowed
+      ? 'Checked in via Work From Home (geofence waived)'
+      : lateMinutes > 0
+      ? `Late login by ${lateMinutes} min (cutoff ${db.settings.lateCutoffTime})`
+      : `In-office verified (${distanceMeters}m from HQ)`;
+
+    const record = {
+      id: existing ? existing.id : `att_${user.id}_${todayStr}`,
+      employeeId: user.id,
+      date: todayStr,
+      checkInTime: nowTime,
+      checkOutTime: null,
+      status,
+      checkInLat: typeof latitude === 'number' ? latitude : null,
+      checkInLng: typeof longitude === 'number' ? longitude : null,
+      distanceMeters,
+      isWfh: wfhAllowed,
+      lateMinutes,
+      workHours: 0,
+      notes,
+    } as const;
+
+    if (existing) {
+      const idx = db.attendance.findIndex((a) => a.id === existing.id);
+      db.attendance[idx] = { ...record };
+    } else {
+      db.attendance.push({ ...record });
+    }
+    saveDb(db);
+
+    res.json({
+      record,
+      message: wfhAllowed
+        ? `Checked in remotely at ${nowTime}`
+        : lateMinutes > 0
+        ? `Checked in at ${nowTime} (Late by ${lateMinutes}m)`
+        : `Checked in at ${nowTime} (${distanceMeters}m from HQ)`,
+    });
+  });
+
+  // Attendance Check-Out (enforces 20-30m geofence unless WFH exempt/approved)
+  app.post('/api/attendance/check-out', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const todayStr = getLocalDateStr();
+    const nowTime = getTimeStr();
+
+    const idx = db.attendance.findIndex(
+      (a) => a.employeeId === user.id && a.date === todayStr
+    );
+    if (idx === -1 || !db.attendance[idx].checkInTime) {
+      res.status(400).json({ error: 'No active check-in found for today.' });
+      return;
+    }
+    if (db.attendance[idx].checkOutTime) {
+      res.status(400).json({ error: 'You have already checked out today.' });
+      return;
+    }
+
+    const wfhAllowed =
+      db.attendance[idx].isWfh || isWfhAllowedForDate(db, user, todayStr);
+
+    const { latitude, longitude } = req.body as {
+      latitude?: number;
+      longitude?: number;
+    };
+
+    if (!wfhAllowed) {
+      if (
+        typeof latitude !== 'number' ||
+        typeof longitude !== 'number' ||
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude)
+      ) {
+        res.status(400).json({
+          error:
+            'GPS location is required to verify you are inside the office premises for check-out.',
+        });
+        return;
+      }
+      const dist = haversineMeters(
+        latitude,
+        longitude,
+        db.settings.latitude,
+        db.settings.longitude
+      );
+      if (dist > db.settings.radiusMeters) {
+        res.status(403).json({
+          error: `Check-out blocked: you are ${dist}m away from ${db.settings.headquartersName} (allowed circle: ${db.settings.radiusMeters}m).`,
+          distanceMeters: dist,
+          radiusMeters: db.settings.radiusMeters,
+        });
+        return;
+      }
+    }
+
+    const inMins = parseTimeMinutes(db.attendance[idx].checkInTime!);
+    const outMins = parseTimeMinutes(nowTime);
+    const workHours = Math.max(0, Number(((outMins - inMins) / 60).toFixed(1)));
+
+    db.attendance[idx] = {
+      ...db.attendance[idx],
+      checkOutTime: nowTime,
+      workHours,
+    };
+    saveDb(db);
+
+    res.json({
+      record: db.attendance[idx],
+      message: `Checked out at ${nowTime} (${workHours} hrs logged)`,
+    });
+  });
+
+  // Attendance history
+  app.get('/api/attendance', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const monthParam =
+      typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
+        ? req.query.month
+        : getLocalDateStr().slice(0, 7);
+
+    const canSeeAll = user.role === 'ADMIN' || user.role === 'HR';
+    const requestedEmpId =
+      typeof req.query.employeeId === 'string' ? req.query.employeeId : user.id;
+
+    if (!canSeeAll && requestedEmpId !== user.id) {
+      res.status(403).json({ error: 'Cannot view another employee attendance.' });
+      return;
+    }
+
+    const records = db.attendance.filter((a) => {
+      if (!a.date.startsWith(monthParam)) return false;
+      if (requestedEmpId === 'ALL' && canSeeAll) return true;
+      return a.employeeId === requestedEmpId;
+    });
+
+    res.json({ month: monthParam, records });
+  });
+
+  // Excel Monthly Attendance Export (Red = Absent, Yellow = Late Login)
+  app.get(
+    '/api/attendance/export',
+    requireAuth,
+    requireHrOrAdmin,
+    async (req: AuthedRequest, res) => {
+      try {
+        const db = req.company!;
+        const monthParam =
+          typeof req.query.month === 'string' &&
+          /^\d{4}-\d{2}$/.test(req.query.month)
+            ? req.query.month
+            : getLocalDateStr().slice(0, 7);
+        const [yStr, mStr] = monthParam.split('-');
+        const year = Number(yStr);
+        const month = Number(mStr);
+
+        const buffer = await generateMonthlyAttendanceWorkbook(db, year, month);
+        res.setHeader(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        );
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="MyHR_Attendance_${monthParam}.xlsx"`
+        );
+        res.send(buffer);
+      } catch (err) {
+        console.error('Excel export failed:', err);
+        res.status(500).json({ error: 'Failed to generate Excel sheet.' });
+      }
+    }
+  );
+
+  // Leave Requests
+  app.get('/api/leaves', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const canSeeAll = user.role === 'ADMIN' || user.role === 'HR';
+    const leaves = canSeeAll
+      ? db.leaveRequests
+      : db.leaveRequests.filter((l) => l.employeeId === user.id);
+    res.json({
+      leaves: [...leaves].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      balance: computeLeaveBalance(db, user.id),
+    });
+  });
+
+  app.post('/api/leaves', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const { leaveType, startDate, endDate, isHalfDay, reason } = req.body as {
+      leaveType?: LeaveType;
+      startDate?: string;
+      endDate?: string;
+      isHalfDay?: boolean;
+      reason?: string;
+    };
+
+    const validTypes: LeaveType[] = ['CASUAL', 'SICK', 'EARNED', 'UNPAID'];
+    if (!leaveType || !validTypes.includes(leaveType)) {
+      res.status(400).json({ error: 'Valid leave type is required.' });
+      return;
+    }
+    if (
+      typeof startDate !== 'string' ||
+      typeof endDate !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(endDate)
+    ) {
+      res.status(400).json({ error: 'Valid start and end dates are required.' });
+      return;
+    }
+    if (typeof reason !== 'string' || reason.trim().length < 3) {
+      res.status(400).json({ error: 'Please provide a brief reason.' });
+      return;
+    }
+
+    const rawDays = daysBetweenInclusive(startDate, endDate);
+    if (rawDays <= 0) {
+      res.status(400).json({ error: 'End date cannot be before start date.' });
+      return;
+    }
+    const days = isHalfDay && rawDays === 1 ? 0.5 : rawDays;
+
+    const newLeave = {
+      id: `lv_${Date.now()}`,
+      employeeId: user.id,
+      employeeName: user.fullName,
+      employeeCode: user.employeeCode,
+      department: user.department,
+      leaveType,
+      startDate,
+      endDate,
+      days,
+      isHalfDay: Boolean(isHalfDay && rawDays === 1),
+      reason: reason.trim().slice(0, 400),
+      status: 'PENDING' as const,
+      reviewedBy: null,
+      reviewNote: '',
+      createdAt: new Date().toISOString(),
+    };
+
+    db.leaveRequests.unshift(newLeave);
+    saveDb(db);
+    res.status(201).json({ leave: newLeave });
+  });
+
+  app.patch(
+    '/api/leaves/:id',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.leaveRequests.findIndex((l) => l.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Leave request not found.' });
+        return;
+      }
+      const { status, reviewNote } = req.body as {
+        status?: 'APPROVED' | 'REJECTED';
+        reviewNote?: string;
+      };
+      if (status !== 'APPROVED' && status !== 'REJECTED') {
+        res.status(400).json({ error: 'Status must be APPROVED or REJECTED.' });
+        return;
+      }
+
+      const leave = db.leaveRequests[idx];
+      db.leaveRequests[idx] = {
+        ...leave,
+        status,
+        reviewedBy: req.currentUser!.fullName,
+        reviewNote: typeof reviewNote === 'string' ? reviewNote.trim().slice(0, 200) : '',
+      };
+
+      // Sync approved leave dates into attendance records
+      if (status === 'APPROVED') {
+        const start = new Date(`${leave.startDate}T00:00:00`);
+        const end = new Date(`${leave.endDate}T00:00:00`);
+        for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+          const dow = d.getDay();
+          if (dow === 0 || dow === 6) continue;
+          const dateStr = getLocalDateStr(d);
+          const attIdx = db.attendance.findIndex(
+            (a) => a.employeeId === leave.employeeId && a.date === dateStr
+          );
+          const leaveAtt = {
+            id: attIdx >= 0 ? db.attendance[attIdx].id : `att_${leave.employeeId}_${dateStr}`,
+            employeeId: leave.employeeId,
+            date: dateStr,
+            checkInTime: null,
+            checkOutTime: null,
+            status: 'LEAVE' as const,
+            checkInLat: null,
+            checkInLng: null,
+            distanceMeters: null,
+            isWfh: false,
+            lateMinutes: 0,
+            workHours: 0,
+            notes: `Approved ${leave.leaveType} leave`,
+          };
+          if (attIdx >= 0) db.attendance[attIdx] = leaveAtt;
+          else db.attendance.push(leaveAtt);
+        }
+      }
+
+      saveDb(db);
+      res.json({ leave: db.leaveRequests[idx] });
+    }
+  );
+
+  // WFH Requests
+  app.get('/api/wfh', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const canSeeAll = user.role === 'ADMIN' || user.role === 'HR';
+    const requests = canSeeAll
+      ? db.wfhRequests
+      : db.wfhRequests.filter((w) => w.employeeId === user.id);
+    res.json({
+      wfhRequests: [...requests].sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      ),
+    });
+  });
+
+  app.post('/api/wfh', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const { startDate, endDate, reason } = req.body as {
+      startDate?: string;
+      endDate?: string;
+      reason?: string;
+    };
+
+    if (
+      typeof startDate !== 'string' ||
+      typeof endDate !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(endDate)
+    ) {
+      res.status(400).json({ error: 'Valid start and end dates are required.' });
+      return;
+    }
+    if (daysBetweenInclusive(startDate, endDate) <= 0) {
+      res.status(400).json({ error: 'End date cannot be before start date.' });
+      return;
+    }
+    if (typeof reason !== 'string' || reason.trim().length < 3) {
+      res.status(400).json({ error: 'Please provide a brief reason for WFH.' });
+      return;
+    }
+
+    const newReq = {
+      id: `wfh_${Date.now()}`,
+      employeeId: user.id,
+      employeeName: user.fullName,
+      employeeCode: user.employeeCode,
+      department: user.department,
+      startDate,
+      endDate,
+      reason: reason.trim().slice(0, 400),
+      status: 'PENDING' as const,
+      reviewedBy: null,
+      reviewNote: '',
+      createdAt: new Date().toISOString(),
+    };
+
+    db.wfhRequests.unshift(newReq);
+    saveDb(db);
+    res.status(201).json({ wfhRequest: newReq });
+  });
+
+  app.patch(
+    '/api/wfh/:id',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.wfhRequests.findIndex((w) => w.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'WFH request not found.' });
+        return;
+      }
+      const { status, reviewNote } = req.body as {
+        status?: 'APPROVED' | 'REJECTED';
+        reviewNote?: string;
+      };
+      if (status !== 'APPROVED' && status !== 'REJECTED') {
+        res.status(400).json({ error: 'Status must be APPROVED or REJECTED.' });
+        return;
+      }
+
+      db.wfhRequests[idx] = {
+        ...db.wfhRequests[idx],
+        status,
+        reviewedBy: req.currentUser!.fullName,
+        reviewNote: typeof reviewNote === 'string' ? reviewNote.trim().slice(0, 200) : '',
+      };
+      saveDb(db);
+      res.json({ wfhRequest: db.wfhRequests[idx] });
+    }
+  );
+
+  // Office structure (Departments, Branches, Holidays, Announcements, Office Settings)
+  app.get('/api/structure', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    res.json({
+      departments: db.departments,
+      branches: db.branches,
+      holidays: db.holidays,
+      announcements: db.announcements,
+      settings: db.settings,
+    });
+  });
+
+  // ADMIN-ONLY: Create employee
+  app.post('/api/admin/employees', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const body = req.body as Partial<StoredEmployee> & { password?: string };
+
+    if (
+      !body.employeeCode ||
+      !body.fullName ||
+      !body.email ||
+      !body.department ||
+      !body.designation ||
+      !body.password ||
+      body.password.trim().length < 6
+    ) {
+      res.status(400).json({
+        error:
+          'Employee ID, full name, email, department, designation, and a password (min 6 chars) are required.',
+      });
+      return;
+    }
+
+    const code = body.employeeCode.trim().toUpperCase();
+    if (db.employees.some((e) => e.employeeCode.toUpperCase() === code)) {
+      res.status(409).json({ error: `Employee ID ${code} already exists.` });
+      return;
+    }
+
+    const avatarUrl =
+      body.avatarUrl || AVATAR_POOL[db.employees.length % AVATAR_POOL.length];
+
+    const newEmployee: StoredEmployee = {
+      id: `emp_${Date.now()}`,
+      employeeCode: code,
+      passwordHash: hashPassword(body.password.trim()),
+      fullName: body.fullName.trim().slice(0, 80),
+      email: body.email.trim().slice(0, 120),
+      personalEmail: (body.personalEmail || body.email).trim().slice(0, 120),
+      phone: (body.phone || '+91 98000 00000').trim().slice(0, 30),
+      emergencyContactName: (body.emergencyContactName || 'HR Emergency Desk').trim().slice(0, 80),
+      emergencyContactPhone: (body.emergencyContactPhone || '+91 98000 00001').trim().slice(0, 30),
+      bloodGroup: (body.bloodGroup || 'O+').trim().slice(0, 10),
+      address: (body.address || db.settings.address).trim().slice(0, 200),
+      department: body.department.trim(),
+      designation: body.designation.trim().slice(0, 80),
+      role: body.role === 'ADMIN' || body.role === 'HR' ? body.role : 'EMPLOYEE',
+      reportingManagerId: body.reportingManagerId || 'emp_admin_001',
+      officeBranch: body.officeBranch || db.settings.headquartersName,
+      joiningDate: body.joiningDate || getLocalDateStr(),
+      avatarUrl,
+      workMode: (body.workMode as WorkMode) || 'ONSITE',
+      isWfhExempt: Boolean(body.isWfhExempt || body.workMode === 'WFH'),
+      shiftName: body.shiftName || 'General Day Shift',
+      shiftStartTime: body.shiftStartTime || db.settings.shiftStartTime,
+      shiftEndTime: body.shiftEndTime || db.settings.shiftEndTime,
+      status: 'ACTIVE',
+      salary: {
+        basic: Number(body.salary?.basic ?? 50000),
+        hra: Number(body.salary?.hra ?? 20000),
+        specialAllowance: Number(body.salary?.specialAllowance ?? 15000),
+        conveyance: Number(body.salary?.conveyance ?? 2500),
+        pfDeduction: Number(body.salary?.pfDeduction ?? 6000),
+        professionalTax: Number(body.salary?.professionalTax ?? 200),
+        tds: Number(body.salary?.tds ?? 5000),
+        bankName: body.salary?.bankName || 'HDFC Corporate Bank',
+        accountLast4: body.salary?.accountLast4 || '4401',
+        panMasked: body.salary?.panMasked || 'ABCDE****F',
+        uanNumber: body.salary?.uanNumber || '100948279900',
+        currency: body.salary?.currency || 'INR',
+      },
+    };
+
+    db.employees.push(newEmployee);
+    saveDb(db);
+    res.status(201).json({ employee: toPrivateEmployee(db, newEmployee, true) });
+  });
+
+  // ADMIN-ONLY: Edit employee profile (including salary & WFH flag)
+  app.put(
+    '/api/admin/employees/:id',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.employees.findIndex((e) => e.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Employee not found.' });
+        return;
+      }
+
+      const existing = db.employees[idx];
+      const body = req.body as Partial<StoredEmployee>;
+
+      const updated: StoredEmployee = {
+        ...existing,
+        fullName:
+          typeof body.fullName === 'string' && body.fullName.trim()
+            ? body.fullName.trim().slice(0, 80)
+            : existing.fullName,
+        email:
+          typeof body.email === 'string' && body.email.trim()
+            ? body.email.trim().slice(0, 120)
+            : existing.email,
+        personalEmail:
+          typeof body.personalEmail === 'string'
+            ? body.personalEmail.trim().slice(0, 120)
+            : existing.personalEmail,
+        phone:
+          typeof body.phone === 'string'
+            ? body.phone.trim().slice(0, 30)
+            : existing.phone,
+        emergencyContactName:
+          typeof body.emergencyContactName === 'string'
+            ? body.emergencyContactName.trim().slice(0, 80)
+            : existing.emergencyContactName,
+        emergencyContactPhone:
+          typeof body.emergencyContactPhone === 'string'
+            ? body.emergencyContactPhone.trim().slice(0, 30)
+            : existing.emergencyContactPhone,
+        bloodGroup:
+          typeof body.bloodGroup === 'string'
+            ? body.bloodGroup.trim().slice(0, 10)
+            : existing.bloodGroup,
+        address:
+          typeof body.address === 'string'
+            ? body.address.trim().slice(0, 200)
+            : existing.address,
+        department:
+          typeof body.department === 'string' && body.department.trim()
+            ? body.department.trim()
+            : existing.department,
+        designation:
+          typeof body.designation === 'string' && body.designation.trim()
+            ? body.designation.trim().slice(0, 80)
+            : existing.designation,
+        role:
+          existing.employeeCode === 'ADMIN-001'
+            ? 'ADMIN'
+            : body.role === 'ADMIN' || body.role === 'HR' || body.role === 'EMPLOYEE'
+            ? body.role
+            : existing.role,
+        reportingManagerId:
+          body.reportingManagerId !== undefined
+            ? body.reportingManagerId
+            : existing.reportingManagerId,
+        officeBranch:
+          typeof body.officeBranch === 'string'
+            ? body.officeBranch.trim()
+            : existing.officeBranch,
+        workMode:
+          body.workMode === 'ONSITE' ||
+          body.workMode === 'HYBRID' ||
+          body.workMode === 'WFH'
+            ? body.workMode
+            : existing.workMode,
+        isWfhExempt:
+          typeof body.isWfhExempt === 'boolean'
+            ? body.isWfhExempt
+            : existing.isWfhExempt,
+        shiftStartTime:
+          typeof body.shiftStartTime === 'string'
+            ? body.shiftStartTime
+            : existing.shiftStartTime,
+        shiftEndTime:
+          typeof body.shiftEndTime === 'string'
+            ? body.shiftEndTime
+            : existing.shiftEndTime,
+        status:
+          existing.employeeCode === 'ADMIN-001'
+            ? 'ACTIVE'
+            : body.status === 'ACTIVE' || body.status === 'INACTIVE'
+            ? body.status
+            : existing.status,
+        salary: body.salary
+          ? {
+              ...existing.salary,
+              basic: Number(body.salary.basic ?? existing.salary.basic),
+              hra: Number(body.salary.hra ?? existing.salary.hra),
+              specialAllowance: Number(
+                body.salary.specialAllowance ?? existing.salary.specialAllowance
+              ),
+              conveyance: Number(body.salary.conveyance ?? existing.salary.conveyance),
+              pfDeduction: Number(
+                body.salary.pfDeduction ?? existing.salary.pfDeduction
+              ),
+              professionalTax: Number(
+                body.salary.professionalTax ?? existing.salary.professionalTax
+              ),
+              tds: Number(body.salary.tds ?? existing.salary.tds),
+              bankName: body.salary.bankName || existing.salary.bankName,
+              accountLast4: body.salary.accountLast4 || existing.salary.accountLast4,
+              panMasked: body.salary.panMasked || existing.salary.panMasked,
+              uanNumber: body.salary.uanNumber || existing.salary.uanNumber,
+              currency: body.salary.currency || existing.salary.currency,
+            }
+          : existing.salary,
+      };
+
+      db.employees[idx] = updated;
+      saveDb(db);
+      res.json({ employee: toPrivateEmployee(db, updated, true) });
+    }
+  );
+
+  // ADMIN-ONLY: Reset / update an employee's password
+  app.put(
+    '/api/admin/employees/:id/password',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.employees.findIndex((e) => e.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Employee not found.' });
+        return;
+      }
+      const { newPassword } = req.body as { newPassword?: string };
+      if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
+        res.status(400).json({
+          error: 'New password must be at least 6 characters.',
+        });
+        return;
+      }
+
+      db.employees[idx].passwordHash = hashPassword(newPassword.trim());
+      saveDb(db);
+      res.json({
+        message: `Password updated for ${db.employees[idx].fullName} (${db.employees[idx].employeeCode}).`,
+      });
+    }
+  );
+
+  // ADMIN-ONLY: Update office settings & geofence (20-30m circle)
+  app.put('/api/admin/settings', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const body = req.body as Partial<typeof db.settings>;
+
+    if (typeof body.companyName === 'string' && body.companyName.trim()) {
+      db.settings.companyName = body.companyName.trim().slice(0, 80);
+    }
+    if (typeof body.headquartersName === 'string' && body.headquartersName.trim()) {
+      db.settings.headquartersName = body.headquartersName.trim().slice(0, 80);
+    }
+    if (typeof body.address === 'string' && body.address.trim()) {
+      db.settings.address = body.address.trim().slice(0, 200);
+    }
+    if (
+      typeof body.latitude === 'number' &&
+      Number.isFinite(body.latitude) &&
+      body.latitude >= -90 &&
+      body.latitude <= 90
+    ) {
+      db.settings.latitude = body.latitude;
+    }
+    if (
+      typeof body.longitude === 'number' &&
+      Number.isFinite(body.longitude) &&
+      body.longitude >= -180 &&
+      body.longitude <= 180
+    ) {
+      db.settings.longitude = body.longitude;
+    }
+    if (typeof body.radiusMeters === 'number' && Number.isFinite(body.radiusMeters)) {
+      db.settings.radiusMeters = Math.min(30, Math.max(20, Math.round(body.radiusMeters)));
+    }
+    if (typeof body.shiftStartTime === 'string' && /^\d{2}:\d{2}$/.test(body.shiftStartTime)) {
+      db.settings.shiftStartTime = body.shiftStartTime;
+    }
+    if (typeof body.lateCutoffTime === 'string' && /^\d{2}:\d{2}$/.test(body.lateCutoffTime)) {
+      db.settings.lateCutoffTime = body.lateCutoffTime;
+    }
+    if (typeof body.shiftEndTime === 'string' && /^\d{2}:\d{2}$/.test(body.shiftEndTime)) {
+      db.settings.shiftEndTime = body.shiftEndTime;
+    }
+
+    saveDb(db);
+    res.json({ settings: db.settings });
+  });
+
+  // ADMIN/HR: Create announcement, department, holiday
+  app.post(
+    '/api/admin/announcements',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const { title, body, category } = req.body as {
+        title?: string;
+        body?: string;
+        category?: 'POLICY' | 'EVENT' | 'PAYROLL' | 'GENERAL';
+      };
+      if (!title?.trim() || !body?.trim()) {
+        res.status(400).json({ error: 'Title and message are required.' });
+        return;
+      }
+      const ann = {
+        id: `ann_${Date.now()}`,
+        title: title.trim().slice(0, 100),
+        body: body.trim().slice(0, 600),
+        category: category || 'GENERAL',
+        authorName: req.currentUser!.fullName,
+        createdAt: new Date().toISOString(),
+      };
+      db.announcements.unshift(ann);
+      saveDb(db);
+      res.status(201).json({ announcement: ann });
+    }
+  );
+
+  app.post(
+    '/api/admin/departments',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const { name, code, floorZone, description, headEmployeeId } = req.body as {
+        name?: string;
+        code?: string;
+        floorZone?: string;
+        description?: string;
+        headEmployeeId?: string;
+      };
+      if (!name?.trim() || !code?.trim()) {
+        res.status(400).json({ error: 'Department name and code are required.' });
+        return;
+      }
+      const head = headEmployeeId
+        ? db.employees.find((e) => e.id === headEmployeeId)
+        : undefined;
+      const dept = {
+        id: `dept_${Date.now()}`,
+        name: name.trim().slice(0, 60),
+        code: code.trim().toUpperCase().slice(0, 8),
+        headEmployeeId: head ? head.id : null,
+        headName: head ? head.fullName : 'Unassigned',
+        floorZone: (floorZone || 'Level 3 · Main Wing').trim().slice(0, 60),
+        description: (description || 'Company functional division.').trim().slice(0, 200),
+      };
+      db.departments.push(dept);
+      saveDb(db);
+      res.status(201).json({ department: dept });
+    }
+  );
+
+  app.post(
+    '/api/admin/holidays',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const { date, name, type } = req.body as {
+        date?: string;
+        name?: string;
+        type?: 'NATIONAL' | 'COMPANY' | 'OPTIONAL';
+      };
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !name?.trim()) {
+        res.status(400).json({ error: 'Valid holiday date and name are required.' });
+        return;
+      }
+      const holiday = {
+        id: `hol_${Date.now()}`,
+        date,
+        name: name.trim().slice(0, 80),
+        type: type || 'COMPANY',
+      };
+      db.holidays.push(holiday);
+      db.holidays.sort((a, b) => a.date.localeCompare(b.date));
+      saveDb(db);
+      res.status(201).json({ holiday });
+    }
+  );
+
+  // ==================== RECRUITMENT ====================
+  app.get('/api/recruitment', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    res.json({
+      jobs: [...db.jobs].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      candidates: [...db.candidates].sort((a, b) =>
+        b.appliedAt.localeCompare(a.appliedAt)
+      ),
+    });
+  });
+
+  app.post(
+    '/api/recruitment/jobs',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const { title, department, location, employmentType, openings } = req.body as {
+        title?: string;
+        department?: string;
+        location?: string;
+        employmentType?: 'FULL_TIME' | 'CONTRACT' | 'INTERN';
+        openings?: number;
+      };
+      if (!title?.trim() || !department?.trim()) {
+        res.status(400).json({ error: 'Job title and department are required.' });
+        return;
+      }
+      const validType: 'FULL_TIME' | 'CONTRACT' | 'INTERN' =
+        employmentType === 'CONTRACT' || employmentType === 'INTERN'
+          ? employmentType
+          : 'FULL_TIME';
+      const job = {
+        id: `job_${Date.now()}`,
+        title: title.trim().slice(0, 100),
+        department: department.trim().slice(0, 60),
+        location: (location || db.settings.headquartersName).trim().slice(0, 100),
+        employmentType: validType,
+        openings: Math.max(1, Math.min(50, Number(openings) || 1)),
+        status: 'OPEN' as const,
+        createdAt: new Date().toISOString(),
+      };
+      db.jobs.unshift(job);
+      saveDb(db);
+      res.status(201).json({ job });
+    }
+  );
+
+  app.patch(
+    '/api/recruitment/jobs/:id',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.jobs.findIndex((j) => j.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Job requisition not found.' });
+        return;
+      }
+      const { status } = req.body as { status?: 'OPEN' | 'CLOSED' };
+      if (status !== 'OPEN' && status !== 'CLOSED') {
+        res.status(400).json({ error: 'Valid job status required.' });
+        return;
+      }
+      db.jobs[idx] = { ...db.jobs[idx], status };
+      saveDb(db);
+      res.json({ job: db.jobs[idx] });
+    }
+  );
+
+  app.post(
+    '/api/recruitment/candidates',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const { jobId, fullName, email, experienceYears, notes } = req.body as {
+        jobId?: string;
+        fullName?: string;
+        email?: string;
+        experienceYears?: number;
+        notes?: string;
+      };
+      const job = db.jobs.find((j) => j.id === jobId);
+      if (!job) {
+        res.status(404).json({ error: 'Selected job requisition not found.' });
+        return;
+      }
+      if (!fullName?.trim() || !email?.trim()) {
+        res.status(400).json({ error: 'Candidate name and email are required.' });
+        return;
+      }
+      const candidate = {
+        id: `cand_${Date.now()}`,
+        jobId: job.id,
+        jobTitle: job.title,
+        fullName: fullName.trim().slice(0, 80),
+        email: email.trim().slice(0, 120),
+        experienceYears: Math.max(0, Math.min(40, Number(experienceYears) || 0)),
+        stage: 'APPLIED' as CandidateStage,
+        notes: typeof notes === 'string' ? notes.trim().slice(0, 300) : '',
+        appliedAt: new Date().toISOString(),
+      };
+      db.candidates.unshift(candidate);
+      saveDb(db);
+      res.status(201).json({ candidate });
+    }
+  );
+
+  app.patch(
+    '/api/recruitment/candidates/:id',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.candidates.findIndex((c) => c.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Candidate not found.' });
+        return;
+      }
+      const { stage, notes } = req.body as {
+        stage?: CandidateStage;
+        notes?: string;
+      };
+      const validStages: CandidateStage[] = [
+        'APPLIED',
+        'SCREENING',
+        'INTERVIEW',
+        'OFFER',
+        'HIRED',
+      ];
+      if (!stage || !validStages.includes(stage)) {
+        res.status(400).json({ error: 'Valid candidate pipeline stage required.' });
+        return;
+      }
+      db.candidates[idx] = {
+        ...db.candidates[idx],
+        stage,
+        notes:
+          typeof notes === 'string'
+            ? notes.trim().slice(0, 300)
+            : db.candidates[idx].notes,
+      };
+      saveDb(db);
+      res.json({ candidate: db.candidates[idx] });
+    }
+  );
+
+  // ==================== EXPENSE MANAGEMENT ====================
+  app.get('/api/expenses', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const canSeeAll = user.role === 'ADMIN' || user.role === 'HR';
+    const items = canSeeAll
+      ? db.expenses
+      : db.expenses.filter((e) => e.employeeId === user.id);
+    res.json({
+      expenses: [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    });
+  });
+
+  app.post('/api/expenses', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const { category, title, amount, expenseDate, notes } = req.body as {
+      category?: ExpenseCategory;
+      title?: string;
+      amount?: number;
+      expenseDate?: string;
+      notes?: string;
+    };
+    const validCats: ExpenseCategory[] = [
+      'TRAVEL',
+      'MEALS',
+      'SOFTWARE',
+      'EQUIPMENT',
+      'OTHER',
+    ];
+    if (!category || !validCats.includes(category)) {
+      res.status(400).json({ error: 'Valid expense category is required.' });
+      return;
+    }
+    if (!title?.trim()) {
+      res.status(400).json({ error: 'Expense title is required.' });
+      return;
+    }
+    const numericAmount = Number(amount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 500000) {
+      res.status(400).json({ error: 'Expense amount must be a positive number.' });
+      return;
+    }
+    const dateVal =
+      typeof expenseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(expenseDate)
+        ? expenseDate
+        : getLocalDateStr();
+
+    const claim = {
+      id: `exp_${Date.now()}`,
+      employeeId: user.id,
+      employeeName: user.fullName,
+      employeeCode: user.employeeCode,
+      department: user.department,
+      category,
+      title: title.trim().slice(0, 100),
+      amount: Math.round(numericAmount),
+      currency: user.salary.currency || 'INR',
+      expenseDate: dateVal,
+      notes: typeof notes === 'string' ? notes.trim().slice(0, 300) : '',
+      status: 'PENDING' as const,
+      reviewedBy: null,
+      createdAt: new Date().toISOString(),
+    };
+    db.expenses.unshift(claim);
+    saveDb(db);
+    res.status(201).json({ expense: claim });
+  });
+
+  app.patch(
+    '/api/expenses/:id',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.expenses.findIndex((e) => e.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Expense claim not found.' });
+        return;
+      }
+      const { status } = req.body as { status?: 'APPROVED' | 'REJECTED' };
+      if (status !== 'APPROVED' && status !== 'REJECTED') {
+        res.status(400).json({ error: 'Status must be APPROVED or REJECTED.' });
+        return;
+      }
+      db.expenses[idx] = {
+        ...db.expenses[idx],
+        status,
+        reviewedBy: req.currentUser!.fullName,
+      };
+      saveDb(db);
+      res.json({ expense: db.expenses[idx] });
+    }
+  );
+
+  // ==================== PERFORMANCE MANAGEMENT ====================
+  app.get('/api/performance', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const canSeeAll = user.role === 'ADMIN' || user.role === 'HR';
+    const items = canSeeAll
+      ? db.goals
+      : db.goals.filter((g) => g.employeeId === user.id);
+    res.json({
+      goals: [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    });
+  });
+
+  app.post('/api/performance', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const { employeeId, title, cycle } = req.body as {
+      employeeId?: string;
+      title?: string;
+      cycle?: string;
+    };
+    if (!title?.trim()) {
+      res.status(400).json({ error: 'Goal or OKR title is required.' });
+      return;
+    }
+    const canAssign = user.role === 'ADMIN' || user.role === 'HR';
+    const targetEmp =
+      canAssign && employeeId
+        ? db.employees.find((e) => e.id === employeeId && e.status === 'ACTIVE') || user
+        : user;
+
+    const goal = {
+      id: `goal_${Date.now()}`,
+      employeeId: targetEmp.id,
+      employeeName: targetEmp.fullName,
+      employeeCode: targetEmp.employeeCode,
+      department: targetEmp.department,
+      title: title.trim().slice(0, 140),
+      cycle: (cycle || `Q4 ${new Date().getFullYear()}`).trim().slice(0, 30),
+      progress: 0,
+      status: 'ON_TRACK' as const,
+      rating: null,
+      managerFeedback: '',
+      updatedAt: new Date().toISOString(),
+    };
+    db.goals.unshift(goal);
+    saveDb(db);
+    res.status(201).json({ goal });
+  });
+
+  app.patch('/api/performance/:id', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const idx = db.goals.findIndex((g) => g.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Performance goal not found.' });
+      return;
+    }
+    const existing = db.goals[idx];
+    const isHrOrAdmin = user.role === 'ADMIN' || user.role === 'HR';
+    if (!isHrOrAdmin && existing.employeeId !== user.id) {
+      res.status(403).json({ error: 'Cannot modify another employee performance goal.' });
+      return;
+    }
+    const { progress, status, rating, managerFeedback } = req.body as {
+      progress?: number;
+      status?: 'ON_TRACK' | 'AT_RISK' | 'COMPLETED';
+      rating?: number | null;
+      managerFeedback?: string;
+    };
+
+    const nextProgress =
+      typeof progress === 'number' && Number.isFinite(progress)
+        ? Math.min(100, Math.max(0, Math.round(progress)))
+        : existing.progress;
+    const nextStatus =
+      status === 'ON_TRACK' || status === 'AT_RISK' || status === 'COMPLETED'
+        ? status
+        : nextProgress === 100
+        ? 'COMPLETED'
+        : existing.status;
+
+    db.goals[idx] = {
+      ...existing,
+      progress: nextProgress,
+      status: nextStatus,
+      rating:
+        isHrOrAdmin && typeof rating === 'number' && rating >= 1 && rating <= 5
+          ? Math.round(rating)
+          : existing.rating,
+      managerFeedback:
+        isHrOrAdmin && typeof managerFeedback === 'string'
+          ? managerFeedback.trim().slice(0, 300)
+          : existing.managerFeedback,
+      updatedAt: new Date().toISOString(),
+    };
+    saveDb(db);
+    res.json({ goal: db.goals[idx] });
+  });
+
+  // ==================== ENGAGEMENT ====================
+  app.get('/api/engagement', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    res.json({
+      kudos: [...db.kudos].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      polls: [...db.polls].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      announcements: db.announcements,
+    });
+  });
+
+  app.post('/api/engagement/kudos', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const { toEmployeeId, badge, message } = req.body as {
+      toEmployeeId?: string;
+      badge?: string;
+      message?: string;
+    };
+    const recipient = db.employees.find(
+      (e) => e.id === toEmployeeId && e.status === 'ACTIVE'
+    );
+    if (!recipient) {
+      res.status(404).json({ error: 'Selected colleague not found.' });
+      return;
+    }
+    if (!message?.trim() || message.trim().length < 4) {
+      res.status(400).json({ error: 'Please write a short appreciation note.' });
+      return;
+    }
+    const post = {
+      id: `kudo_${Date.now()}`,
+      fromEmployeeId: user.id,
+      fromName: user.fullName,
+      toEmployeeId: recipient.id,
+      toName: recipient.fullName,
+      badge: (badge || 'Team Collaborator').trim().slice(0, 40),
+      message: message.trim().slice(0, 300),
+      createdAt: new Date().toISOString(),
+    };
+    db.kudos.unshift(post);
+    saveDb(db);
+    res.status(201).json({ post });
+  });
+
+  app.post(
+    '/api/engagement/polls',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const { question, options } = req.body as {
+        question?: string;
+        options?: string[];
+      };
+      const cleanOpts = Array.isArray(options)
+        ? options.map((o) => String(o).trim()).filter(Boolean).slice(0, 5)
+        : [];
+      if (!question?.trim() || cleanOpts.length < 2) {
+        res
+          .status(400)
+          .json({ error: 'Poll question and at least 2 options are required.' });
+        return;
+      }
+      const poll = {
+        id: `poll_${Date.now()}`,
+        question: question.trim().slice(0, 140),
+        options: cleanOpts.map((label, idx) => ({
+          id: `opt_${Date.now()}_${idx}`,
+          label: label.slice(0, 60),
+          votes: 0,
+        })),
+        votedEmployeeIds: [],
+        createdAt: new Date().toISOString(),
+      };
+      db.polls.unshift(poll);
+      saveDb(db);
+      res.status(201).json({ poll });
+    }
+  );
+
+  app.post('/api/engagement/polls/:id/vote', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const idx = db.polls.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Poll not found.' });
+      return;
+    }
+    const poll = db.polls[idx];
+    if (poll.votedEmployeeIds.includes(user.id)) {
+      res.status(400).json({ error: 'You have already voted in this poll.' });
+      return;
+    }
+    const { optionId } = req.body as { optionId?: string };
+    const opt = poll.options.find((o) => o.id === optionId);
+    if (!opt) {
+      res.status(400).json({ error: 'Selected poll option not found.' });
+      return;
+    }
+    opt.votes += 1;
+    poll.votedEmployeeIds.push(user.id);
+    saveDb(db);
+    res.json({ poll });
+  });
+
+  // ==================== ASSET MANAGEMENT ====================
+  app.get('/api/assets', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const canSeeAll = user.role === 'ADMIN' || user.role === 'HR';
+    const assets = canSeeAll
+      ? db.assets
+      : db.assets.filter((a) => a.assignedToId === user.id || a.status === 'AVAILABLE');
+    res.json({ assets });
+  });
+
+  app.post(
+    '/api/assets',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const { assetTag, name, category, serialNumber, assignedToId } = req.body as {
+        assetTag?: string;
+        name?: string;
+        category?: AssetCategory;
+        serialNumber?: string;
+        assignedToId?: string | null;
+      };
+      const validCats: AssetCategory[] = [
+        'LAPTOP',
+        'MONITOR',
+        'MOBILE',
+        'ACCESS_CARD',
+        'OTHER',
+      ];
+      if (!assetTag?.trim() || !name?.trim()) {
+        res.status(400).json({ error: 'Asset tag and device name are required.' });
+        return;
+      }
+      const assignee = assignedToId
+        ? db.employees.find((e) => e.id === assignedToId && e.status === 'ACTIVE')
+        : undefined;
+      const asset = {
+        id: `ast_${Date.now()}`,
+        assetTag: assetTag.trim().toUpperCase().slice(0, 30),
+        name: name.trim().slice(0, 100),
+        category: category && validCats.includes(category) ? category : 'LAPTOP',
+        serialNumber: (serialNumber || 'SN-PENDING').trim().slice(0, 40),
+        assignedToId: assignee ? assignee.id : null,
+        assignedToName: assignee ? assignee.fullName : null,
+        status: assignee ? ('ASSIGNED' as const) : ('AVAILABLE' as const),
+        assignedDate: assignee ? getLocalDateStr() : null,
+      };
+      db.assets.unshift(asset);
+      saveDb(db);
+      res.status(201).json({ asset });
+    }
+  );
+
+  app.patch(
+    '/api/assets/:id',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.assets.findIndex((a) => a.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Asset not found.' });
+        return;
+      }
+      const { assignedToId, status } = req.body as {
+        assignedToId?: string | null;
+        status?: 'ASSIGNED' | 'AVAILABLE' | 'MAINTENANCE';
+      };
+      const assignee = assignedToId
+        ? db.employees.find((e) => e.id === assignedToId && e.status === 'ACTIVE')
+        : undefined;
+
+      let nextStatus = status || (assignee ? 'ASSIGNED' : 'AVAILABLE');
+      if (nextStatus === 'AVAILABLE' || nextStatus === 'MAINTENANCE') {
+        db.assets[idx] = {
+          ...db.assets[idx],
+          assignedToId: null,
+          assignedToName: null,
+          assignedDate: null,
+          status: nextStatus,
+        };
+      } else {
+        db.assets[idx] = {
+          ...db.assets[idx],
+          assignedToId: assignee ? assignee.id : db.assets[idx].assignedToId,
+          assignedToName: assignee ? assignee.fullName : db.assets[idx].assignedToName,
+          assignedDate: assignee ? getLocalDateStr() : db.assets[idx].assignedDate,
+          status: assignee || db.assets[idx].assignedToId ? 'ASSIGNED' : 'AVAILABLE',
+        };
+      }
+      saveDb(db);
+      res.json({ asset: db.assets[idx] });
+    }
+  );
+
+  // ==================== HELPDESK ====================
+  app.get('/api/helpdesk', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const canSeeAll = user.role === 'ADMIN' || user.role === 'HR';
+    const tickets = canSeeAll
+      ? db.tickets
+      : db.tickets.filter((t) => t.employeeId === user.id);
+    res.json({
+      tickets: [...tickets].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    });
+  });
+
+  app.post('/api/helpdesk', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const user = req.currentUser!;
+    const { category, priority, subject, description } = req.body as {
+      category?: TicketCategory;
+      priority?: 'LOW' | 'MEDIUM' | 'HIGH';
+      subject?: string;
+      description?: string;
+    };
+    const validCats: TicketCategory[] = [
+      'IT_SUPPORT',
+      'PAYROLL',
+      'HR_POLICY',
+      'FACILITIES',
+    ];
+    if (!subject?.trim() || !description?.trim()) {
+      res.status(400).json({ error: 'Ticket subject and description are required.' });
+      return;
+    }
+    const ticket = {
+      id: `tkt_${Date.now()}`,
+      ticketCode: `HD-${1050 + db.tickets.length}`,
+      employeeId: user.id,
+      employeeName: user.fullName,
+      employeeCode: user.employeeCode,
+      category: category && validCats.includes(category) ? category : 'IT_SUPPORT',
+      priority:
+        priority === 'LOW' || priority === 'HIGH' ? priority : ('MEDIUM' as const),
+      subject: subject.trim().slice(0, 120),
+      description: description.trim().slice(0, 500),
+      status: 'OPEN' as const,
+      resolutionNote: '',
+      assignedTo:
+        category === 'PAYROLL' || category === 'HR_POLICY'
+          ? 'People Operations Desk'
+          : 'IT & Facilities Desk',
+      createdAt: new Date().toISOString(),
+    };
+    db.tickets.unshift(ticket);
+    saveDb(db);
+    res.status(201).json({ ticket });
+  });
+
+  app.patch(
+    '/api/helpdesk/:id',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.tickets.findIndex((t) => t.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Helpdesk ticket not found.' });
+        return;
+      }
+      const { status, resolutionNote } = req.body as {
+        status?: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
+        resolutionNote?: string;
+      };
+      if (status !== 'OPEN' && status !== 'IN_PROGRESS' && status !== 'RESOLVED') {
+        res.status(400).json({ error: 'Valid ticket status required.' });
+        return;
+      }
+      db.tickets[idx] = {
+        ...db.tickets[idx],
+        status,
+        resolutionNote:
+          typeof resolutionNote === 'string'
+            ? resolutionNote.trim().slice(0, 300)
+            : db.tickets[idx].resolutionNote,
+      };
+      saveDb(db);
+      res.json({ ticket: db.tickets[idx] });
+    }
+  );
+
+  if (process.env.NODE_ENV !== 'production') {
+    const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        },
+        appType: 'spa',
+      })
+    );
+
+    app.use(async (req, res, next) => {
+      try {
+        const vite = await vitePromise;
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
+    });
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`MyHR server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

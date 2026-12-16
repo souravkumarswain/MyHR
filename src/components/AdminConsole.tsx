@@ -1,0 +1,1173 @@
+import React, { useState } from 'react';
+import {
+  Building2,
+  Edit3,
+  KeyRound,
+  MapPin,
+  Megaphone,
+  Navigation,
+  Plus,
+  Shield,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import type {
+  Department,
+  OfficeSettings,
+  PrivateEmployee,
+  PublicEmployee,
+  Role,
+  WorkMode,
+} from '../types';
+import { apiFetch, formatCurrency } from '../lib/api';
+
+interface AdminConsoleProps {
+  token: string;
+  employees: PublicEmployee[];
+  departments: Department[];
+  settings: OfficeSettings;
+  onRefresh: () => void;
+}
+
+export const AdminConsole: React.FC<AdminConsoleProps> = ({
+  token,
+  employees,
+  departments,
+  settings,
+  onRefresh,
+}) => {
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
+  // Office Geofence & Shift Form
+  const [companyName, setCompanyName] = useState(settings.companyName);
+  const [hqName, setHqName] = useState(settings.headquartersName);
+  const [hqAddress, setHqAddress] = useState(settings.address);
+  const [lat, setLat] = useState(String(settings.latitude));
+  const [lng, setLng] = useState(String(settings.longitude));
+  const [radiusMeters, setRadiusMeters] = useState(settings.radiusMeters);
+  const [shiftStart, setShiftStart] = useState(settings.shiftStartTime);
+  const [lateCutoff, setLateCutoff] = useState(settings.lateCutoffTime);
+  const [shiftEnd, setShiftEnd] = useState(settings.shiftEndTime);
+
+  // Add Employee Modal
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [newEmp, setNewEmp] = useState({
+    employeeCode: '',
+    fullName: '',
+    email: '',
+    phone: '+91 98000 12345',
+    department: departments[0]?.name || 'Engineering',
+    designation: '',
+    role: 'EMPLOYEE' as Role,
+    workMode: 'ONSITE' as WorkMode,
+    isWfhExempt: false,
+    password: '',
+    basic: 55000,
+    hra: 22000,
+    specialAllowance: 18000,
+    conveyance: 2500,
+    pfDeduction: 6600,
+    tds: 5500,
+  });
+
+  // Edit Employee Profile Modal (Admin-only)
+  const [editingEmp, setEditingEmp] = useState<PrivateEmployee | null>(null);
+
+  // Password Reset Modal (Admin-only)
+  const [pwdTarget, setPwdTarget] = useState<PublicEmployee | null>(null);
+  const [newPwd, setNewPwd] = useState('');
+
+  // Announcement & Dept Quick Forms
+  const [annTitle, setAnnTitle] = useState('');
+  const [annBody, setAnnBody] = useState('');
+  const [deptName, setDeptName] = useState('');
+  const [deptCode, setDeptCode] = useState('');
+  const [deptZone, setDeptZone] = useState('');
+
+  const handleUseCurrentGpsForHq = () => {
+    if (!navigator.geolocation) {
+      setFeedback({ type: 'err', text: 'Geolocation unavailable in browser.' });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLat(pos.coords.latitude.toFixed(6));
+        setLng(pos.coords.longitude.toFixed(6));
+        setFeedback({
+          type: 'ok',
+          text: 'Loaded your current GPS coordinates into HQ settings. Click Save Office Settings to apply.',
+        });
+      },
+      () => {
+        setFeedback({
+          type: 'err',
+          text: 'Could not read current location from browser.',
+        });
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    try {
+      await apiFetch('/api/admin/settings', token, {
+        method: 'PUT',
+        body: JSON.stringify({
+          companyName,
+          headquartersName: hqName,
+          address: hqAddress,
+          latitude: Number(lat),
+          longitude: Number(lng),
+          radiusMeters: Number(radiusMeters),
+          shiftStartTime: shiftStart,
+          lateCutoffTime: lateCutoff,
+          shiftEndTime: shiftEnd,
+        }),
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Office geofence (${radiusMeters}m) and shift policy updated.`,
+      });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save settings.',
+      });
+    }
+  };
+
+  const handleCreateEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    try {
+      await apiFetch('/api/admin/employees', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          employeeCode: newEmp.employeeCode,
+          fullName: newEmp.fullName,
+          email: newEmp.email,
+          phone: newEmp.phone,
+          department: newEmp.department,
+          designation: newEmp.designation,
+          role: newEmp.role,
+          workMode: newEmp.workMode,
+          isWfhExempt: newEmp.isWfhExempt,
+          password: newEmp.password,
+          salary: {
+            basic: Number(newEmp.basic),
+            hra: Number(newEmp.hra),
+            specialAllowance: Number(newEmp.specialAllowance),
+            conveyance: Number(newEmp.conveyance),
+            pfDeduction: Number(newEmp.pfDeduction),
+            professionalTax: 200,
+            tds: Number(newEmp.tds),
+          },
+        }),
+      });
+      setShowAddModal(false);
+      setNewEmp({
+        ...newEmp,
+        employeeCode: '',
+        fullName: '',
+        email: '',
+        designation: '',
+        password: '',
+      });
+      setFeedback({ type: 'ok', text: 'New employee onboarded to MyHR.' });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not add employee.',
+      });
+    }
+  };
+
+  const openEditEmployee = async (empId: string) => {
+    setFeedback(null);
+    try {
+      const res = await apiFetch<{ employee: PrivateEmployee }>(
+        `/api/employees/${empId}`,
+        token
+      );
+      setEditingEmp(res.employee);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not load employee.',
+      });
+    }
+  };
+
+  const handleSaveEditEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEmp) return;
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/admin/employees/${editingEmp.id}`, token, {
+        method: 'PUT',
+        body: JSON.stringify(editingEmp),
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Updated profile for ${editingEmp.fullName} (${editingEmp.employeeCode}).`,
+      });
+      setEditingEmp(null);
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Update failed.',
+      });
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pwdTarget) return;
+    setFeedback(null);
+    try {
+      const res = await apiFetch<{ message: string }>(
+        `/api/admin/employees/${pwdTarget.id}/password`,
+        token,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ newPassword: newPwd }),
+        }
+      );
+      setFeedback({ type: 'ok', text: res.message });
+      setPwdTarget(null);
+      setNewPwd('');
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Password update failed.',
+      });
+    }
+  };
+
+  const handlePostAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    try {
+      await apiFetch('/api/admin/announcements', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          title: annTitle,
+          body: annBody,
+          category: 'GENERAL',
+        }),
+      });
+      setAnnTitle('');
+      setAnnBody('');
+      setFeedback({ type: 'ok', text: 'Announcement published to company home.' });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to post announcement.',
+      });
+    }
+  };
+
+  const handleCreateDept = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    try {
+      await apiFetch('/api/admin/departments', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: deptName,
+          code: deptCode,
+          floorZone: deptZone,
+        }),
+      });
+      setDeptName('');
+      setDeptCode('');
+      setDeptZone('');
+      setFeedback({ type: 'ok', text: 'Department added to office structure.' });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to add department.',
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium text-blue-600 flex items-center gap-1.5">
+            <Shield className="w-3.5 h-3.5" />
+            Administrator Control Center
+          </p>
+          <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight mt-0.5">
+            Employee Profiles, Passwords & Premises Setup
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowAddModal(true)}
+          className="px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <UserPlus className="w-4 h-4" />
+          Add Employee
+        </button>
+      </div>
+
+      {feedback && (
+        <div
+          className={`p-3.5 rounded-lg border text-xs font-medium ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      {/* Employee Management Table (Admin-Only Edit & Password Control) */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Company Roster ({employees.length})
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Only Admin can edit employee profiles, compensation, WFH exemption,
+              and login passwords.
+            </p>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <th className="py-3 px-4 font-semibold">Employee</th>
+                <th className="py-3 px-4 font-semibold">Department & Role</th>
+                <th className="py-3 px-4 font-semibold">Work Mode</th>
+                <th className="py-3 px-4 font-semibold">Login Status</th>
+                <th className="py-3 px-4 font-semibold text-right">Admin Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {employees.map((emp) => (
+                <tr key={emp.id} className="hover:bg-slate-50/70">
+                  <td className="py-3 px-4">
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={emp.avatarUrl}
+                        alt={emp.fullName}
+                        referrerPolicy="no-referrer"
+                        className="w-8 h-8 rounded-full object-cover border border-slate-200"
+                      />
+                      <div>
+                        <p className="font-semibold text-slate-900">{emp.fullName}</p>
+                        <p className="font-mono text-[11px] text-slate-500">
+                          {emp.employeeCode}
+                        </p>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="py-3 px-4">
+                    <p className="text-slate-900 font-medium">{emp.designation}</p>
+                    <p className="text-slate-500">
+                      {emp.department} · {emp.role}
+                    </p>
+                  </td>
+                  <td className="py-3 px-4">
+                    <span className="text-slate-800 font-medium">
+                      {emp.workMode}
+                    </span>
+                    <span className="block text-[11px] text-slate-500">
+                      {emp.isWfhExempt ? 'Geofence disabled' : 'Geofenced'}
+                    </span>
+                  </td>
+                  <td className="py-3 px-4">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded border text-[11px] font-medium ${
+                        emp.loginEnabled
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {emp.loginEnabled ? 'Password Set' : 'Needs Password'}
+                    </span>
+                  </td>
+                  <td className="py-3 px-4 text-right">
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEditEmployee(emp.id)}
+                        className="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        Edit Profile
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPwdTarget(emp);
+                          setNewPwd('');
+                        }}
+                        className="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Password
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Office Premises Geofence & Structure Controls */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <form
+          onSubmit={handleSaveSettings}
+          className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-blue-600" />
+              Office Premises Geofence (20m – 30m Circle)
+            </h2>
+            <button
+              type="button"
+              onClick={handleUseCurrentGpsForHq}
+              className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer"
+            >
+              <Navigation className="w-3.5 h-3.5" />
+              Use My GPS
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Company Name
+              </label>
+              <input
+                type="text"
+                value={companyName}
+                onChange={(e) => setCompanyName(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                HQ Branch Name
+              </label>
+              <input
+                type="text"
+                value={hqName}
+                onChange={(e) => setHqName(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Office Address
+            </label>
+            <input
+              type="text"
+              value={hqAddress}
+              onChange={(e) => setHqAddress(e.target.value)}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                HQ Latitude
+              </label>
+              <input
+                type="number"
+                step="0.000001"
+                value={lat}
+                onChange={(e) => setLat(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                HQ Longitude
+              </label>
+              <input
+                type="number"
+                step="0.000001"
+                value={lng}
+                onChange={(e) => setLng(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="font-medium text-slate-700">
+                Allowed Premises Circle Radius
+              </span>
+              <span className="font-mono font-bold text-blue-600 tabular-nums">
+                {radiusMeters} meters
+              </span>
+            </div>
+            <input
+              type="range"
+              min={20}
+              max={30}
+              step={1}
+              value={radiusMeters}
+              onChange={(e) => setRadiusMeters(Number(e.target.value))}
+              className="w-full accent-blue-600"
+            />
+            <div className="flex justify-between text-[11px] text-slate-400 font-mono">
+              <span>20m strict</span>
+              <span>25m balanced</span>
+              <span>30m campus</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Shift Start
+              </label>
+              <input
+                type="time"
+                value={shiftStart}
+                onChange={(e) => setShiftStart(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Late Cutoff
+              </label>
+              <input
+                type="time"
+                value={lateCutoff}
+                onChange={(e) => setLateCutoff(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Shift End
+              </label>
+              <input
+                type="time"
+                value={shiftEnd}
+                onChange={(e) => setShiftEnd(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+          >
+            Save Office Settings
+          </button>
+        </form>
+
+        <div className="space-y-6">
+          <form
+            onSubmit={handlePostAnnouncement}
+            className="bg-white border border-slate-200 rounded-xl p-6 space-y-3"
+          >
+            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Megaphone className="w-4 h-4 text-blue-600" />
+              Publish Company Announcement
+            </h2>
+            <input
+              type="text"
+              value={annTitle}
+              onChange={(e) => setAnnTitle(e.target.value)}
+              placeholder="Announcement headline..."
+              required
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+            <textarea
+              rows={2}
+              value={annBody}
+              onChange={(e) => setAnnBody(e.target.value)}
+              placeholder="Message for all employees..."
+              required
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+            >
+              Post to Portal Home
+            </button>
+          </form>
+
+          <form
+            onSubmit={handleCreateDept}
+            className="bg-white border border-slate-200 rounded-xl p-6 space-y-3"
+          >
+            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-blue-600" />
+              Add Office Department
+            </h2>
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={deptName}
+                onChange={(e) => setDeptName(e.target.value)}
+                placeholder="Department name"
+                required
+                className="col-span-2 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+              <input
+                type="text"
+                value={deptCode}
+                onChange={(e) => setDeptCode(e.target.value)}
+                placeholder="Code (FIN)"
+                required
+                className="px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+            <input
+              type="text"
+              value={deptZone}
+              onChange={(e) => setDeptZone(e.target.value)}
+              placeholder="Floor & Wing (e.g. Level 2 · South Wing)"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Department
+            </button>
+          </form>
+        </div>
+      </div>
+
+      {/* Add Employee Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={handleCreateEmployee}
+            className="bg-white border border-slate-200 rounded-xl max-w-xl w-full p-6 space-y-4 my-8"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold text-slate-900">
+                Add New Employee
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Employee ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="EMP-1005"
+                  value={newEmp.employeeCode}
+                  onChange={(e) =>
+                    setNewEmp({ ...newEmp, employeeCode: e.target.value })
+                  }
+                  className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Initial Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="Min 6 characters"
+                  value={newEmp.password}
+                  onChange={(e) =>
+                    setNewEmp({ ...newEmp, password: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newEmp.fullName}
+                  onChange={(e) =>
+                    setNewEmp({ ...newEmp, fullName: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Work Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={newEmp.email}
+                  onChange={(e) =>
+                    setNewEmp({ ...newEmp, email: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Department
+                </label>
+                <select
+                  value={newEmp.department}
+                  onChange={(e) =>
+                    setNewEmp({ ...newEmp, department: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Designation
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newEmp.designation}
+                  onChange={(e) =>
+                    setNewEmp({ ...newEmp, designation: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Portal Role
+                </label>
+                <select
+                  value={newEmp.role}
+                  onChange={(e) =>
+                    setNewEmp({ ...newEmp, role: e.target.value as Role })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="EMPLOYEE">EMPLOYEE</option>
+                  <option value="HR">HR</option>
+                  <option value="ADMIN">ADMIN</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Work Mode
+                </label>
+                <select
+                  value={newEmp.workMode}
+                  onChange={(e) =>
+                    setNewEmp({
+                      ...newEmp,
+                      workMode: e.target.value as WorkMode,
+                      isWfhExempt: e.target.value === 'WFH',
+                    })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="ONSITE">ONSITE (Geofenced)</option>
+                  <option value="HYBRID">HYBRID</option>
+                  <option value="WFH">WFH (Geofence Disabled)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Basic Monthly Salary (INR)
+                </label>
+                <input
+                  type="number"
+                  value={newEmp.basic}
+                  onChange={(e) =>
+                    setNewEmp({ ...newEmp, basic: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  HRA (INR)
+                </label>
+                <input
+                  type="number"
+                  value={newEmp.hra}
+                  onChange={(e) =>
+                    setNewEmp({ ...newEmp, hra: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={newEmp.isWfhExempt}
+                onChange={(e) =>
+                  setNewEmp({ ...newEmp, isWfhExempt: e.target.checked })
+                }
+                className="rounded border-slate-300 text-blue-600"
+              />
+              Disable office premises geofence check for this employee (Permanent WFH)
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Create Employee
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Employee Profile & Salary Modal (Admin-Only) */}
+      {editingEmp && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={handleSaveEditEmployee}
+            className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 my-8"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs font-mono text-blue-600">
+                  Editing {editingEmp.employeeCode}
+                </p>
+                <h3 className="font-display text-lg font-bold text-slate-900">
+                  Edit Employee Profile & Salary
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingEmp(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editingEmp.fullName}
+                  onChange={(e) =>
+                    setEditingEmp({ ...editingEmp, fullName: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Work Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={editingEmp.email}
+                  onChange={(e) =>
+                    setEditingEmp({ ...editingEmp, email: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Phone
+                </label>
+                <input
+                  type="text"
+                  value={editingEmp.phone}
+                  onChange={(e) =>
+                    setEditingEmp({ ...editingEmp, phone: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Department
+                </label>
+                <select
+                  value={editingEmp.department}
+                  onChange={(e) =>
+                    setEditingEmp({ ...editingEmp, department: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Designation
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editingEmp.designation}
+                  onChange={(e) =>
+                    setEditingEmp({ ...editingEmp, designation: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Work Mode
+                </label>
+                <select
+                  value={editingEmp.workMode}
+                  onChange={(e) =>
+                    setEditingEmp({
+                      ...editingEmp,
+                      workMode: e.target.value as WorkMode,
+                    })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="ONSITE">ONSITE</option>
+                  <option value="HYBRID">HYBRID</option>
+                  <option value="WFH">WFH</option>
+                </select>
+              </div>
+              {editingEmp.salary && (
+                <>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Basic Salary ({editingEmp.salary.currency})
+                    </label>
+                    <input
+                      type="number"
+                      value={editingEmp.salary.basic}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            basic: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      HRA ({editingEmp.salary.currency})
+                    </label>
+                    <input
+                      type="number"
+                      value={editingEmp.salary.hra}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            hra: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Special Allowance
+                    </label>
+                    <input
+                      type="number"
+                      value={editingEmp.salary.specialAllowance}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            specialAllowance: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      TDS Deduction
+                    </label>
+                    <input
+                      type="number"
+                      value={editingEmp.salary.tds}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            tds: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+
+            {editingEmp.salary && (
+              <p className="text-xs text-slate-500 font-mono tabular-nums">
+                Updated Gross:{' '}
+                {formatCurrency(
+                  editingEmp.salary.basic +
+                    editingEmp.salary.hra +
+                    editingEmp.salary.specialAllowance +
+                    editingEmp.salary.conveyance,
+                  editingEmp.salary.currency
+                )}
+              </p>
+            )}
+
+            <label className="flex items-center gap-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={editingEmp.isWfhExempt}
+                onChange={(e) =>
+                  setEditingEmp({ ...editingEmp, isWfhExempt: e.target.checked })
+                }
+                className="rounded border-slate-300 text-blue-600"
+              />
+              Disable premises geofence check for this employee (Permanent WFH)
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingEmp(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Reset Employee Password Modal (Admin-Only) */}
+      {pwdTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleResetPassword}
+            className="bg-white border border-slate-200 rounded-xl max-w-sm w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-slate-900">
+                Set Password · {pwdTarget.employeeCode}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPwdTarget(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Assign a new login password for{' '}
+              <span className="font-semibold text-slate-900">
+                {pwdTarget.fullName}
+              </span>
+              .
+            </p>
+            <input
+              type="password"
+              required
+              minLength={6}
+              placeholder="New password (min 6 characters)"
+              value={newPwd}
+              onChange={(e) => setNewPwd(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPwdTarget(null)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Update Password
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

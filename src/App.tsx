@@ -1,0 +1,537 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Briefcase,
+  Building2,
+  CalendarCheck,
+  CreditCard,
+  HeartHandshake,
+  Home,
+  Laptop,
+  LifeBuoy,
+  LogOut,
+  Menu,
+  Receipt,
+  Shield,
+  Target,
+  Users,
+  X,
+} from 'lucide-react';
+import type {
+  Announcement,
+  AttendanceRecord,
+  BootstrapStatus,
+  Department,
+  Holiday,
+  LeaveBalance,
+  OfficeBranch,
+  OfficeSettings,
+  PrivateEmployee,
+  PublicEmployee,
+} from './types';
+import { apiFetch } from './lib/api';
+import { LandingPage } from './components/LandingPage';
+import { PortalLogin } from './components/PortalLogin';
+import { DashboardHome, type NavSection } from './components/DashboardHome';
+import { AttendanceAndRequests } from './components/AttendanceAndRequests';
+import { DirectoryAndStructure } from './components/DirectoryAndStructure';
+import { MyProfileAndPayroll } from './components/MyProfileAndPayroll';
+import { AdminConsole } from './components/AdminConsole';
+import {
+  ExpenseView,
+  PerformanceView,
+  RecruitmentView,
+} from './components/OperationsSuite';
+import {
+  AssetView,
+  EngagementView,
+  HelpdeskView,
+} from './components/WorkplaceSuite';
+
+interface DashboardData {
+  counts: {
+    totalActive: number;
+    inOffice: number;
+    wfh: number;
+    onLeave: number;
+    notInYet: number;
+    checkedOut: number;
+  };
+  pendingLeavesCount: number;
+  pendingWfhCount: number;
+  announcements: Announcement[];
+  upcomingHolidays: Holiday[];
+  teamSnapshot: PublicEmployee[];
+}
+
+export default function App() {
+  const [bootstrap, setBootstrap] = useState<BootstrapStatus | null>(null);
+  const [bootError, setBootError] = useState('');
+
+  // Session state kept strictly in memory
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<PrivateEmployee | null>(null);
+  const [settings, setSettings] = useState<OfficeSettings | null>(null);
+  const [leaveBalance, setLeaveBalance] = useState<LeaveBalance>({
+    casualTotal: 12,
+    casualUsed: 0,
+    sickTotal: 8,
+    sickUsed: 0,
+    earnedTotal: 15,
+    earnedUsed: 0,
+    wfhUsedThisMonth: 0,
+  });
+  const [todayAttendance, setTodayAttendance] =
+    useState<AttendanceRecord | null>(null);
+  const [isWfhAllowedToday, setIsWfhAllowedToday] = useState(false);
+
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [employees, setEmployees] = useState<PublicEmployee[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [branches, setBranches] = useState<OfficeBranch[]>([]);
+  const [holidays, setHolidays] = useState<Holiday[]>([]);
+
+  const [activeNav, setActiveNav] = useState<NavSection>('home');
+  const [subTabHint, setSubTabHint] = useState<string | undefined>(undefined);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [unauthView, setUnauthView] = useState<'landing' | 'login' | 'register'>(
+    'landing'
+  );
+  const [selectedCompanyCode, setSelectedCompanyCode] = useState<
+    string | undefined
+  >(undefined);
+
+  const fetchBootstrap = useCallback(() => {
+    apiFetch<BootstrapStatus>('/api/auth/bootstrap-status', null)
+      .then(setBootstrap)
+      .catch((err) => {
+        setBootError(
+          err instanceof Error ? err.message : 'Unable to reach MyHR server.'
+        );
+      });
+  }, []);
+
+  useEffect(() => {
+    fetchBootstrap();
+  }, [fetchBootstrap]);
+
+  const loadWorkspace = useCallback(async (authToken: string) => {
+    try {
+      const [meRes, dashRes, empRes, structRes] = await Promise.all([
+        apiFetch<{
+          user: PrivateEmployee;
+          settings: OfficeSettings;
+          leaveBalance: LeaveBalance;
+          todayAttendance: AttendanceRecord | null;
+          isWfhAllowedToday: boolean;
+        }>('/api/me', authToken),
+        apiFetch<DashboardData>('/api/dashboard', authToken),
+        apiFetch<{ employees: PublicEmployee[] }>('/api/employees', authToken),
+        apiFetch<{
+          departments: Department[];
+          branches: OfficeBranch[];
+          holidays: Holiday[];
+        }>('/api/structure', authToken),
+      ]);
+
+      setUser(meRes.user);
+      setSettings(meRes.settings);
+      setLeaveBalance(meRes.leaveBalance);
+      setTodayAttendance(meRes.todayAttendance);
+      setIsWfhAllowedToday(meRes.isWfhAllowedToday);
+      setDashboard(dashRes);
+      setEmployees(empRes.employees);
+      setDepartments(structRes.departments);
+      setBranches(structRes.branches);
+      setHolidays(structRes.holidays);
+    } catch {
+      setToken(null);
+      setUser(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (token) {
+      loadWorkspace(token);
+    }
+  }, [token, loadWorkspace]);
+
+  const handleAuthenticated = (data: {
+    token: string;
+    user: PrivateEmployee;
+    settings: OfficeSettings;
+  }) => {
+    setToken(data.token);
+    setUser(data.user);
+    setSettings(data.settings);
+    setActiveNav('home');
+    setBootstrap((prev) =>
+      prev ? { ...prev, needsAdminSetup: false } : prev
+    );
+  };
+
+  const handleSignOut = () => {
+    setToken(null);
+    setUser(null);
+    setDashboard(null);
+    setActiveNav('home');
+    setUnauthView('landing');
+    fetchBootstrap();
+  };
+
+  const handleNavigate = (section: NavSection, subTab?: string) => {
+    setActiveNav(section);
+    setSubTabHint(subTab);
+    setMobileMenuOpen(false);
+  };
+
+  if (bootError) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-md w-full text-center">
+          <h1 className="font-display text-lg font-bold text-slate-900">
+            MyHR Connection Issue
+          </h1>
+          <p className="text-xs text-slate-600 mt-2">{bootError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!bootstrap) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+        <div className="text-sm font-medium text-slate-500">
+          Loading MyHR portal...
+        </div>
+      </div>
+    );
+  }
+
+  if (!token || !user || !settings) {
+    if (unauthView === 'landing') {
+      return (
+        <LandingPage
+          companies={bootstrap.companies}
+          onOpenLogin={(code) => {
+            setSelectedCompanyCode(code);
+            setUnauthView('login');
+          }}
+          onOpenRegister={() => {
+            setUnauthView('register');
+          }}
+        />
+      );
+    }
+
+    return (
+      <PortalLogin
+        bootstrap={bootstrap}
+        initialMode={unauthView === 'register' ? 'register' : 'login'}
+        initialCompanyCode={selectedCompanyCode}
+        onBackToLanding={() => setUnauthView('landing')}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
+  const navItems: {
+    id: NavSection;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'home', label: 'Me / Home', icon: Home },
+    { id: 'payroll', label: 'Core HR & Payroll', icon: CreditCard },
+    { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
+    { id: 'directory', label: 'Workforce', icon: Users },
+    { id: 'recruitment', label: 'Recruitment', icon: Briefcase },
+    { id: 'expense', label: 'Expense', icon: Receipt },
+    { id: 'performance', label: 'Performance', icon: Target },
+    { id: 'engagement', label: 'Engagement', icon: HeartHandshake },
+    { id: 'asset', label: 'Asset', icon: Laptop },
+    { id: 'helpdesk', label: 'Helpdesk', icon: LifeBuoy },
+    ...(user.role === 'ADMIN'
+      ? [{ id: 'admin' as NavSection, label: 'Admin Console', icon: Shield }]
+      : []),
+  ];
+
+  const sectionTitleMap: Record<NavSection, string> = {
+    home: 'Me / Workspace Home',
+    payroll: 'Core HR & Payroll Management',
+    attendance: 'Time Office, Attendance & Leaves',
+    directory: 'Workforce Management & Structure',
+    recruitment: 'Recruitment & Hiring Pipeline',
+    expense: 'Expense Management',
+    performance: 'Performance Management & OKRs',
+    engagement: 'Employee Engagement',
+    asset: 'Asset Management',
+    helpdesk: 'HR & IT Helpdesk',
+    admin: 'Admin Control Center',
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-[#081116] text-white border-r border-slate-900">
+        <div className="px-6 py-5 border-b border-slate-800/80 flex items-center gap-3 shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center font-display font-bold text-base shrink-0">
+            M
+          </div>
+          <span className="font-display font-bold text-lg tracking-tight whitespace-nowrap">
+            MyHR
+          </span>
+        </div>
+
+        <div className="px-4 py-4 border-b border-slate-800/80 shrink-0">
+          <div className="flex items-center gap-3">
+            <img
+              src={user.avatarUrl}
+              alt={user.fullName}
+              referrerPolicy="no-referrer"
+              className="w-10 h-10 rounded-full object-cover border border-slate-700 shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-white truncate">
+                {user.fullName}
+              </p>
+              <p className="text-xs font-mono text-slate-400 truncate">
+                {user.employeeCode} · {user.role}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeNav === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavigate(item.id)}
+                className={`w-full flex items-center gap-3 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-teal-600 text-white'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-900'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-slate-800/80 space-y-3">
+          <div className="px-3 py-2.5 rounded-lg bg-slate-900/90 text-xs">
+            <p className="text-slate-400 flex items-center gap-1.5">
+              <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="truncate">{settings.companyName}</span>
+            </p>
+            <p className="text-[11px] text-slate-500 mt-1 truncate">
+              {settings.headquartersName}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="w-full px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-900 flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-950/60"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-64 max-w-[80vw] bg-slate-950 text-white flex flex-col h-full z-10">
+            <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+              <span className="font-display font-bold text-lg">MyHR</span>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-1 text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeNav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavigate(item.id)}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                      active
+                        ? 'bg-teal-600 text-white'
+                        : 'text-slate-300 hover:bg-slate-900'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="p-4 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="w-full px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-900 flex items-center gap-2"
+              >
+                <LogOut className="w-4 h-4" />
+                Sign Out
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Viewport */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+        {/* Top Header */}
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-700"
+              aria-label="Open navigation"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-2 text-xs text-slate-500 truncate">
+              <span className="font-medium text-slate-900 truncate">
+                {settings.companyName}
+              </span>
+              <span aria-hidden="true">/</span>
+              <span className="truncate">{sectionTitleMap[activeNav]}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="hidden sm:inline text-xs text-slate-500 whitespace-nowrap">
+              {user.department} ·{' '}
+              <span className="font-mono text-slate-800">{user.employeeCode}</span>
+            </span>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Sign Out
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
+          {activeNav === 'home' && dashboard && (
+            <DashboardHome
+              token={token}
+              user={user}
+              settings={settings}
+              leaveBalance={leaveBalance}
+              todayAttendance={todayAttendance}
+              isWfhAllowedToday={isWfhAllowedToday}
+              teamSnapshot={dashboard.teamSnapshot}
+              counts={dashboard.counts}
+              pendingLeavesCount={dashboard.pendingLeavesCount}
+              pendingWfhCount={dashboard.pendingWfhCount}
+              announcements={dashboard.announcements}
+              upcomingHolidays={dashboard.upcomingHolidays}
+              onRefresh={() => loadWorkspace(token)}
+              onNavigate={handleNavigate}
+            />
+          )}
+
+          {activeNav === 'attendance' && (
+            <AttendanceAndRequests
+              token={token}
+              user={user}
+              settings={settings}
+              employees={employees}
+              holidays={holidays}
+              leaveBalance={leaveBalance}
+              initialSubTab={subTabHint}
+              onRefreshParent={() => loadWorkspace(token)}
+            />
+          )}
+
+          {activeNav === 'directory' && (
+            <DirectoryAndStructure
+              employees={employees}
+              departments={departments}
+              branches={branches}
+              holidays={holidays}
+              settings={settings}
+              initialSubTab={subTabHint}
+            />
+          )}
+
+          {activeNav === 'payroll' && (
+            <MyProfileAndPayroll user={user} settings={settings} />
+          )}
+
+          {activeNav === 'recruitment' && (
+            <RecruitmentView
+              token={token}
+              user={user}
+              departments={departments}
+            />
+          )}
+
+          {activeNav === 'expense' && (
+            <ExpenseView token={token} user={user} />
+          )}
+
+          {activeNav === 'performance' && (
+            <PerformanceView
+              token={token}
+              user={user}
+              employees={employees}
+            />
+          )}
+
+          {activeNav === 'engagement' && (
+            <EngagementView
+              token={token}
+              user={user}
+              employees={employees}
+            />
+          )}
+
+          {activeNav === 'asset' && (
+            <AssetView
+              token={token}
+              user={user}
+              employees={employees}
+            />
+          )}
+
+          {activeNav === 'helpdesk' && (
+            <HelpdeskView token={token} user={user} />
+          )}
+
+          {activeNav === 'admin' && user.role === 'ADMIN' && (
+            <AdminConsole
+              token={token}
+              employees={employees}
+              departments={departments}
+              settings={settings}
+              onRefresh={() => loadWorkspace(token)}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

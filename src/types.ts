@@ -1,0 +1,307 @@
+export type Role = 'ADMIN' | 'HR' | 'EMPLOYEE';
+
+export type WorkMode = 'ONSITE' | 'HYBRID' | 'WFH';
+
+export type AttendanceStatus =
+  | 'PRESENT'
+  | 'LATE'
+  | 'ABSENT'
+  | 'WFH'
+  | 'LEAVE'
+  | 'HOLIDAY'
+  | 'WEEKEND';
+
+export type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export type LeaveType = 'CASUAL' | 'SICK' | 'EARNED' | 'UNPAID';
+
+export type TodayPresenceStatus =
+  | 'IN_OFFICE'
+  | 'WFH'
+  | 'ON_LEAVE'
+  | 'CHECKED_OUT'
+  | 'NOT_IN_YET';
+
+export interface SalaryStructure {
+  basic: number;
+  hra: number;
+  specialAllowance: number;
+  conveyance: number;
+  pfDeduction: number;
+  professionalTax: number;
+  tds: number;
+  bankName: string;
+  accountLast4: string;
+  panMasked: string;
+  uanNumber: string;
+  currency: string;
+}
+
+export interface PublicEmployee {
+  id: string;
+  employeeCode: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  department: string;
+  designation: string;
+  role: Role;
+  reportingManagerId: string | null;
+  reportingManagerName: string;
+  officeBranch: string;
+  joiningDate: string;
+  avatarUrl: string;
+  workMode: WorkMode;
+  isWfhExempt: boolean;
+  shiftName: string;
+  shiftStartTime: string;
+  shiftEndTime: string;
+  status: 'ACTIVE' | 'INACTIVE';
+  todayStatus: TodayPresenceStatus;
+  loginEnabled: boolean;
+}
+
+export interface PrivateEmployee extends PublicEmployee {
+  personalEmail: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+  bloodGroup: string;
+  address: string;
+  salary?: SalaryStructure;
+}
+
+export interface OfficeSettings {
+  companyCode?: string;
+  companyName: string;
+  tagline: string;
+  headquartersName: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  shiftStartTime: string;
+  lateCutoffTime: string;
+  shiftEndTime: string;
+  workingDays: number[];
+}
+
+export interface CompanySummary {
+  id: string;
+  companyCode: string;
+  companyName: string;
+  headquartersName: string;
+}
+
+export interface AttendanceRecord {
+  id: string;
+  employeeId: string;
+  date: string;
+  checkInTime: string | null;
+  checkOutTime: string | null;
+  status: AttendanceStatus;
+  checkInLat: number | null;
+  checkInLng: number | null;
+  distanceMeters: number | null;
+  isWfh: boolean;
+  lateMinutes: number;
+  workHours: number;
+  notes: string;
+}
+
+export interface LeaveRequest {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  employeeCode: string;
+  department: string;
+  leaveType: LeaveType;
+  startDate: string;
+  endDate: string;
+  days: number;
+  isHalfDay: boolean;
+  reason: string;
+  status: RequestStatus;
+  reviewedBy: string | null;
+  reviewNote: string;
+  createdAt: string;
+}
+
+export interface WfhRequest {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  employeeCode: string;
+  department: string;
+  startDate: string;
+  endDate: string;
+  reason: string;
+  status: RequestStatus;
+  reviewedBy: string | null;
+  reviewNote: string;
+  createdAt: string;
+}
+
+export interface Department {
+  id: string;
+  name: string;
+  code: string;
+  headEmployeeId: string | null;
+  headName: string;
+  floorZone: string;
+  description: string;
+}
+
+export interface OfficeBranch {
+  id: string;
+  name: string;
+  city: string;
+  address: string;
+  capacity: number;
+  facilities: string[];
+  isHeadquarters: boolean;
+}
+
+export interface Holiday {
+  id: string;
+  date: string;
+  name: string;
+  type: 'NATIONAL' | 'COMPANY' | 'OPTIONAL';
+}
+
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  category: 'POLICY' | 'EVENT' | 'PAYROLL' | 'GENERAL';
+  authorName: string;
+  createdAt: string;
+}
+
+export interface LeaveBalance {
+  casualTotal: number;
+  casualUsed: number;
+  sickTotal: number;
+  sickUsed: number;
+  earnedTotal: number;
+  earnedUsed: number;
+  wfhUsedThisMonth: number;
+}
+
+export interface BootstrapStatus {
+  needsAdminSetup: boolean;
+  hasEnvAdminPasscode: boolean;
+  companyName: string;
+  headquartersName: string;
+  companies: CompanySummary[];
+}
+
+export type CandidateStage = 'APPLIED' | 'SCREENING' | 'INTERVIEW' | 'OFFER' | 'HIRED';
+
+export interface JobOpening {
+  id: string;
+  title: string;
+  department: string;
+  location: string;
+  employmentType: 'FULL_TIME' | 'CONTRACT' | 'INTERN';
+  openings: number;
+  status: 'OPEN' | 'CLOSED';
+  createdAt: string;
+}
+
+export interface Candidate {
+  id: string;
+  jobId: string;
+  jobTitle: string;
+  fullName: string;
+  email: string;
+  experienceYears: number;
+  stage: CandidateStage;
+  notes: string;
+  appliedAt: string;
+}
+
+export type ExpenseCategory = 'TRAVEL' | 'MEALS' | 'SOFTWARE' | 'EQUIPMENT' | 'OTHER';
+
+export interface ExpenseClaim {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  employeeCode: string;
+  department: string;
+  category: ExpenseCategory;
+  title: string;
+  amount: number;
+  currency: string;
+  expenseDate: string;
+  notes: string;
+  status: RequestStatus;
+  reviewedBy: string | null;
+  createdAt: string;
+}
+
+export interface PerformanceGoal {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  employeeCode: string;
+  department: string;
+  title: string;
+  cycle: string;
+  progress: number;
+  status: 'ON_TRACK' | 'AT_RISK' | 'COMPLETED';
+  rating: number | null;
+  managerFeedback: string;
+  updatedAt: string;
+}
+
+export interface RecognitionPost {
+  id: string;
+  fromEmployeeId: string;
+  fromName: string;
+  toEmployeeId: string;
+  toName: string;
+  badge: string;
+  message: string;
+  createdAt: string;
+}
+
+export interface EngagementPoll {
+  id: string;
+  question: string;
+  options: { id: string; label: string; votes: number }[];
+  votedEmployeeIds: string[];
+  createdAt: string;
+}
+
+export type AssetCategory = 'LAPTOP' | 'MONITOR' | 'MOBILE' | 'ACCESS_CARD' | 'OTHER';
+
+export interface CompanyAsset {
+  id: string;
+  assetTag: string;
+  name: string;
+  category: AssetCategory;
+  serialNumber: string;
+  assignedToId: string | null;
+  assignedToName: string | null;
+  status: 'ASSIGNED' | 'AVAILABLE' | 'MAINTENANCE';
+  assignedDate: string | null;
+}
+
+export type TicketCategory = 'IT_SUPPORT' | 'PAYROLL' | 'HR_POLICY' | 'FACILITIES';
+
+export interface HelpdeskTicket {
+  id: string;
+  ticketCode: string;
+  employeeId: string;
+  employeeName: string;
+  employeeCode: string;
+  category: TicketCategory;
+  priority: 'LOW' | 'MEDIUM' | 'HIGH';
+  subject: string;
+  description: string;
+  status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
+  resolutionNote: string;
+  assignedTo: string;
+  createdAt: string;
+}
+
