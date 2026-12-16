@@ -161,6 +161,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">
             Casual {casualRemaining} · Sick {sickRemaining} · Earned {earnedRemaining}
+            {leaveBalance.appliedLevel ? ` · ${leaveBalance.appliedLevel}` : ''}
           </p>
         </div>
 

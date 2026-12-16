@@ -37,6 +37,19 @@ export interface SalaryStructure {
   currency: string;
 }
 
+export interface LeaveAllocation {
+  casualTotal: number;
+  sickTotal: number;
+  earnedTotal: number;
+}
+
+export interface LevelLeavePolicy {
+  level: string;
+  casualTotal: number;
+  sickTotal: number;
+  earnedTotal: number;
+}
+
 export interface PublicEmployee {
   id: string;
   employeeCode: string;
@@ -44,6 +57,7 @@ export interface PublicEmployee {
   email: string;
   phone: string;
   department: string;
+  level?: string;
   designation: string;
   role: Role;
   reportingManagerId: string | null;
@@ -68,6 +82,7 @@ export interface PrivateEmployee extends PublicEmployee {
   bloodGroup: string;
   address: string;
   salary?: SalaryStructure;
+  leaveOverride?: LeaveAllocation | null;
 }
 
 export interface OfficeSettings {
@@ -147,6 +162,8 @@ export interface Department {
   code: string;
   headEmployeeId: string | null;
   headName: string;
+  level: string;
+  wing?: string;
   floorZone: string;
   description: string;
 }
@@ -185,6 +202,7 @@ export interface LeaveBalance {
   earnedTotal: number;
   earnedUsed: number;
   wfhUsedThisMonth: number;
+  appliedLevel?: string;
 }
 
 export interface BootstrapStatus {

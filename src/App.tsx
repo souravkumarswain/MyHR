@@ -23,6 +23,7 @@ import type {
   Department,
   Holiday,
   LeaveBalance,
+  LevelLeavePolicy,
   OfficeBranch,
   OfficeSettings,
   PrivateEmployee,
@@ -87,6 +88,7 @@ export default function App() {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [employees, setEmployees] = useState<PublicEmployee[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [levelLeavePolicies, setLevelLeavePolicies] = useState<LevelLeavePolicy[]>([]);
   const [branches, setBranches] = useState<OfficeBranch[]>([]);
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -129,6 +131,7 @@ export default function App() {
         apiFetch<{ employees: PublicEmployee[] }>('/api/employees', authToken),
         apiFetch<{
           departments: Department[];
+          levelLeavePolicies: LevelLeavePolicy[];
           branches: OfficeBranch[];
           holidays: Holiday[];
           announcements: Announcement[];
@@ -143,6 +146,7 @@ export default function App() {
       setDashboard(dashRes);
       setEmployees(empRes.employees);
       setDepartments(structRes.departments);
+      setLevelLeavePolicies(structRes.levelLeavePolicies || []);
       setBranches(structRes.branches);
       setHolidays(structRes.holidays);
       setAnnouncements(structRes.announcements || []);
@@ -530,6 +534,7 @@ export default function App() {
               currentUserId={user.id}
               employees={employees}
               departments={departments}
+              levelLeavePolicies={levelLeavePolicies}
               branches={branches}
               holidays={holidays}
               announcements={announcements}

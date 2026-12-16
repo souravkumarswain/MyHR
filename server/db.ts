@@ -12,7 +12,9 @@ import type {
   HelpdeskTicket,
   Holiday,
   JobOpening,
+  LeaveAllocation,
   LeaveRequest,
+  LevelLeavePolicy,
   OfficeBranch,
   OfficeSettings,
   PerformanceGoal,
@@ -40,6 +42,7 @@ export interface StoredEmployee {
   bloodGroup: string;
   address: string;
   department: string;
+  level?: string;
   designation: string;
   role: Role;
   reportingManagerId: string | null;
@@ -53,6 +56,7 @@ export interface StoredEmployee {
   shiftEndTime: string;
   status: 'ACTIVE' | 'INACTIVE';
   salary: SalaryStructure;
+  leaveOverride?: LeaveAllocation | null;
 }
 
 export interface DatabaseState {
@@ -64,6 +68,7 @@ export interface DatabaseState {
   leaveRequests: LeaveRequest[];
   wfhRequests: WfhRequest[];
   departments: Department[];
+  levelLeavePolicies: LevelLeavePolicy[];
   branches: OfficeBranch[];
   holidays: Holiday[];
   announcements: Announcement[];
@@ -592,6 +597,8 @@ function createInitialState(): DatabaseState {
         code: 'OPS',
         headEmployeeId: 'emp_admin_001',
         headName: 'Arjun Mehta',
+        level: 'Level 5',
+        wing: 'North Wing',
         floorZone: 'Level 5 · North Wing',
         description: 'Company governance, facility operations, security, and IT infrastructure.',
       },
@@ -601,6 +608,8 @@ function createInitialState(): DatabaseState {
         code: 'ENG',
         headEmployeeId: 'emp_1001',
         headName: 'Ananya Iyer',
+        level: 'Level 4',
+        wing: 'East Bay',
         floorZone: 'Level 4 · East Bay',
         description: 'Core platform architecture, backend APIs, cloud reliability, and QA.',
       },
@@ -610,6 +619,8 @@ function createInitialState(): DatabaseState {
         code: 'DSN',
         headEmployeeId: 'emp_1002',
         headName: 'Vikram Sethi',
+        level: 'Level 4',
+        wing: 'Studio West',
         floorZone: 'Level 4 · Studio West',
         description: 'Product strategy, UX systems, visual design, and customer research.',
       },
@@ -619,9 +630,16 @@ function createInitialState(): DatabaseState {
         code: 'HR',
         headEmployeeId: 'emp_1003',
         headName: 'Meera Nair',
+        level: 'Level 3',
+        wing: 'Atrium Suite',
         floorZone: 'Level 3 · Atrium Suite',
         description: 'Talent onboarding, payroll compliance, attendance policies, and culture.',
       },
+    ],
+    levelLeavePolicies: [
+      { level: 'Level 5', casualTotal: 15, sickTotal: 10, earnedTotal: 20 },
+      { level: 'Level 4', casualTotal: 12, sickTotal: 8, earnedTotal: 18 },
+      { level: 'Level 3', casualTotal: 12, sickTotal: 8, earnedTotal: 15 },
     ],
     branches: [
       {
@@ -997,6 +1015,43 @@ export function getStore(): MultiCompanyStore {
             c.tickets = c.companyCode === 'MYHR' ? seed.tickets : [];
             mutated = true;
           }
+          if (Array.isArray(c.departments)) {
+            c.departments.forEach((dept) => {
+              if (!dept.level || !dept.level.trim()) {
+                const parts = (dept.floorZone || '')
+                  .split('·')
+                  .map((p) => p.trim())
+                  .filter(Boolean);
+                dept.level = parts[0] || 'Level 1';
+                if (parts.length > 1 && dept.wing === undefined) {
+                  dept.wing = parts.slice(1).join(' · ');
+                }
+                dept.floorZone = dept.wing?.trim()
+                  ? `${dept.level} · ${dept.wing.trim()}`
+                  : dept.level;
+                mutated = true;
+              }
+            });
+          }
+          if (!Array.isArray(c.levelLeavePolicies)) {
+            const uniqueLevels = Array.from(
+              new Set(
+                (c.departments || [])
+                  .map((d) => d.level?.trim())
+                  .filter((lvl): lvl is string => Boolean(lvl))
+              )
+            );
+            c.levelLeavePolicies =
+              c.companyCode === 'MYHR'
+                ? seed.levelLeavePolicies
+                : uniqueLevels.map((lvl) => ({
+                    level: lvl,
+                    casualTotal: 12,
+                    sickTotal: 8,
+                    earnedTotal: 15,
+                  }));
+            mutated = true;
+          }
         });
         cachedStore = parsed as MultiCompanyStore;
         if (mutated) saveStore(cachedStore);
@@ -1011,6 +1066,8 @@ export function getStore(): MultiCompanyStore {
             ...parsed.settings,
             companyCode: parsed.settings.companyCode || 'MYHR',
           },
+          levelLeavePolicies:
+            parsed.levelLeavePolicies || createInitialState().levelLeavePolicies,
           jobs: parsed.jobs || [],
           candidates: parsed.candidates || [],
           expenses: parsed.expenses || [],
@@ -1149,7 +1206,9 @@ export function createNewCompanyWorkspace(params: {
         code: 'OPS',
         headEmployeeId: adminId,
         headName: params.adminName.trim().slice(0, 80),
-        floorZone: 'Main Wing',
+        level: 'Level 3',
+        wing: 'Main Wing',
+        floorZone: 'Level 3 · Main Wing',
         description: 'Company administration, operations, and workforce governance.',
       },
       {
@@ -1158,7 +1217,9 @@ export function createNewCompanyWorkspace(params: {
         code: 'ENG',
         headEmployeeId: null,
         headName: 'Unassigned',
-        floorZone: 'Tech Bay',
+        level: 'Level 2',
+        wing: 'Tech Bay',
+        floorZone: 'Level 2 · Tech Bay',
         description: 'Software engineering, product delivery, and technical support.',
       },
       {
@@ -1167,9 +1228,16 @@ export function createNewCompanyWorkspace(params: {
         code: 'HR',
         headEmployeeId: null,
         headName: 'Unassigned',
-        floorZone: 'Atrium Suite',
+        level: 'Level 1',
+        wing: 'Atrium Suite',
+        floorZone: 'Level 1 · Atrium Suite',
         description: 'HR, payroll management, and employee onboarding.',
       },
+    ],
+    levelLeavePolicies: [
+      { level: 'Level 3', casualTotal: 15, sickTotal: 10, earnedTotal: 18 },
+      { level: 'Level 2', casualTotal: 12, sickTotal: 8, earnedTotal: 15 },
+      { level: 'Level 1', casualTotal: 10, sickTotal: 6, earnedTotal: 12 },
     ],
     branches: [
       {
@@ -1273,6 +1341,7 @@ export function toPublicEmployee(
   const manager = emp.reportingManagerId
     ? db.employees.find((e) => e.id === emp.reportingManagerId)
     : undefined;
+  const dept = db.departments.find((d) => d.name === emp.department);
   return {
     id: emp.id,
     employeeCode: emp.employeeCode,
@@ -1280,6 +1349,7 @@ export function toPublicEmployee(
     email: emp.email,
     phone: emp.phone,
     department: emp.department,
+    level: emp.level?.trim() || dept?.level || undefined,
     designation: emp.designation,
     role: emp.role,
     reportingManagerId: emp.reportingManagerId,
@@ -1312,6 +1382,7 @@ export function toPrivateEmployee(
     bloodGroup: emp.bloodGroup,
     address: emp.address,
     ...(includeSalary ? { salary: emp.salary } : {}),
+    ...(includeSalary ? { leaveOverride: emp.leaveOverride ?? null } : {}),
   };
 }
 

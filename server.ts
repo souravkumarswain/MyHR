@@ -129,6 +129,27 @@ function requireHrOrAdmin(req: AuthedRequest, res: Response, next: NextFunction)
 }
 
 function computeLeaveBalance(db: DatabaseState, employeeId: string): LeaveBalance {
+  const emp = db.employees.find((e) => e.id === employeeId);
+  const dept = emp
+    ? db.departments.find((d) => d.name === emp.department)
+    : undefined;
+  const effectiveLevel = emp?.level?.trim() || dept?.level?.trim() || '';
+  const levelPolicy = effectiveLevel
+    ? db.levelLeavePolicies.find(
+        (p) => p.level.trim().toLowerCase() === effectiveLevel.toLowerCase()
+      )
+    : undefined;
+
+  const baseCasual = emp?.leaveOverride
+    ? emp.leaveOverride.casualTotal
+    : levelPolicy?.casualTotal ?? 12;
+  const baseSick = emp?.leaveOverride
+    ? emp.leaveOverride.sickTotal
+    : levelPolicy?.sickTotal ?? 8;
+  const baseEarned = emp?.leaveOverride
+    ? emp.leaveOverride.earnedTotal
+    : levelPolicy?.earnedTotal ?? 15;
+
   const approvedLeaves = db.leaveRequests.filter(
     (l) => l.employeeId === employeeId && l.status === 'APPROVED'
   );
@@ -147,13 +168,18 @@ function computeLeaveBalance(db: DatabaseState, employeeId: string): LeaveBalanc
   ).length;
 
   return {
-    casualTotal: 12,
+    casualTotal: baseCasual,
     casualUsed: sumDays('CASUAL'),
-    sickTotal: 8,
+    sickTotal: baseSick,
     sickUsed: sumDays('SICK'),
-    earnedTotal: 15,
+    earnedTotal: baseEarned,
     earnedUsed: sumDays('EARNED'),
     wfhUsedThisMonth,
+    appliedLevel: emp?.leaveOverride
+      ? effectiveLevel
+        ? `${effectiveLevel} (Custom)`
+        : 'Custom'
+      : levelPolicy?.level || effectiveLevel || undefined,
   };
 }
 
@@ -1017,6 +1043,7 @@ async function startServer() {
     const db = req.company!;
     res.json({
       departments: db.departments,
+      levelLeavePolicies: db.levelLeavePolicies,
       branches: db.branches,
       holidays: db.holidays,
       announcements: db.announcements,
@@ -1068,6 +1095,9 @@ async function startServer() {
       bloodGroup: (body.bloodGroup || 'O+').trim().slice(0, 10),
       address: (body.address || db.settings.address).trim().slice(0, 200),
       department: body.department.trim(),
+      ...(typeof body.level === 'string' && body.level.trim()
+        ? { level: body.level.trim().slice(0, 40) }
+        : {}),
       designation: body.designation.trim().slice(0, 80),
       role: body.role === 'ADMIN' || body.role === 'HR' ? body.role : 'EMPLOYEE',
       reportingManagerId: body.reportingManagerId || 'emp_admin_001',
@@ -1155,6 +1185,10 @@ async function startServer() {
           typeof body.department === 'string' && body.department.trim()
             ? body.department.trim()
             : existing.department,
+        level:
+          typeof body.level === 'string'
+            ? body.level.trim().slice(0, 40) || undefined
+            : existing.level,
         designation:
           typeof body.designation === 'string' && body.designation.trim()
             ? body.designation.trim().slice(0, 80)
@@ -1220,6 +1254,20 @@ async function startServer() {
               currency: body.salary.currency || existing.salary.currency,
             }
           : existing.salary,
+        leaveOverride:
+          body.leaveOverride === null
+            ? null
+            : body.leaveOverride &&
+              typeof body.leaveOverride === 'object' &&
+              Number.isFinite(Number(body.leaveOverride.casualTotal)) &&
+              Number.isFinite(Number(body.leaveOverride.sickTotal)) &&
+              Number.isFinite(Number(body.leaveOverride.earnedTotal))
+            ? {
+                casualTotal: Math.max(0, Math.min(365, Math.round(Number(body.leaveOverride.casualTotal)))),
+                sickTotal: Math.max(0, Math.min(365, Math.round(Number(body.leaveOverride.sickTotal)))),
+                earnedTotal: Math.max(0, Math.min(365, Math.round(Number(body.leaveOverride.earnedTotal)))),
+              }
+            : existing.leaveOverride,
       };
 
       db.employees[idx] = updated;
@@ -1421,10 +1469,11 @@ async function startServer() {
     requireAdmin,
     (req: AuthedRequest, res) => {
       const db = req.company!;
-      const { name, code, floorZone, description, headEmployeeId } = req.body as {
+      const { name, code, level, wing, description, headEmployeeId } = req.body as {
         name?: string;
         code?: string;
-        floorZone?: string;
+        level?: string;
+        wing?: string;
         description?: string;
         headEmployeeId?: string;
       };
@@ -1432,6 +1481,15 @@ async function startServer() {
         res.status(400).json({ error: 'Department name and code are required.' });
         return;
       }
+      if (!level?.trim()) {
+        res.status(400).json({ error: 'Department level is mandatory.' });
+        return;
+      }
+
+      const cleanLevel = level.trim().slice(0, 40);
+      const cleanWing = typeof wing === 'string' ? wing.trim().slice(0, 40) : '';
+      const floorZone = cleanWing ? `${cleanLevel} · ${cleanWing}` : cleanLevel;
+
       const head = headEmployeeId
         ? db.employees.find((e) => e.id === headEmployeeId)
         : undefined;
@@ -1441,12 +1499,101 @@ async function startServer() {
         code: code.trim().toUpperCase().slice(0, 8),
         headEmployeeId: head ? head.id : null,
         headName: head ? head.fullName : 'Unassigned',
-        floorZone: (floorZone || 'Level 3 · Main Wing').trim().slice(0, 60),
+        level: cleanLevel,
+        ...(cleanWing ? { wing: cleanWing } : {}),
+        floorZone,
         description: (description || 'Company functional division.').trim().slice(0, 200),
       };
       db.departments.push(dept);
+
+      if (
+        !db.levelLeavePolicies.some(
+          (p) => p.level.trim().toLowerCase() === cleanLevel.toLowerCase()
+        )
+      ) {
+        db.levelLeavePolicies.push({
+          level: cleanLevel,
+          casualTotal: 12,
+          sickTotal: 8,
+          earnedTotal: 15,
+        });
+      }
+
       saveDb(db);
       res.status(201).json({ department: dept });
+    }
+  );
+
+  app.put(
+    '/api/admin/departments/:id',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.departments.findIndex((d) => d.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Department not found.' });
+        return;
+      }
+      const existing = db.departments[idx];
+      const { name, code, level, wing, description } = req.body as {
+        name?: string;
+        code?: string;
+        level?: string;
+        wing?: string;
+        description?: string;
+      };
+      if (!name?.trim() || !code?.trim()) {
+        res.status(400).json({ error: 'Department name and code are required.' });
+        return;
+      }
+      if (!level?.trim()) {
+        res.status(400).json({ error: 'Department level is mandatory.' });
+        return;
+      }
+
+      const cleanName = name.trim().slice(0, 60);
+      const cleanCode = code.trim().toUpperCase().slice(0, 8);
+      const cleanLevel = level.trim().slice(0, 40);
+      const cleanWing = typeof wing === 'string' ? wing.trim().slice(0, 40) : '';
+      const floorZone = cleanWing ? `${cleanLevel} · ${cleanWing}` : cleanLevel;
+
+      if (existing.name !== cleanName) {
+        db.employees.forEach((emp) => {
+          if (emp.department === existing.name) {
+            emp.department = cleanName;
+          }
+        });
+      }
+
+      db.departments[idx] = {
+        ...existing,
+        name: cleanName,
+        code: cleanCode,
+        level: cleanLevel,
+        wing: cleanWing || undefined,
+        floorZone,
+        description:
+          typeof description === 'string' && description.trim()
+            ? description.trim().slice(0, 200)
+            : existing.description,
+      };
+
+      if (
+        !db.levelLeavePolicies.some(
+          (p) => p.level.trim().toLowerCase() === cleanLevel.toLowerCase()
+        )
+      ) {
+        db.levelLeavePolicies.push({
+          level: cleanLevel,
+          casualTotal: 12,
+          sickTotal: 8,
+          earnedTotal: 15,
+        });
+      }
+
+      saveDb(db);
+      res.json({ department: db.departments[idx] });
     }
   );
 
@@ -1509,6 +1656,87 @@ async function startServer() {
       db.departments.splice(idx, 1);
       saveDb(db);
       res.json({ ok: true });
+    }
+  );
+
+  // ADMIN-ONLY: Create or update leave balance allocation for a Level
+  app.put(
+    '/api/admin/leave-policies',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const { level, casualTotal, sickTotal, earnedTotal } = req.body as {
+        level?: string;
+        casualTotal?: number;
+        sickTotal?: number;
+        earnedTotal?: number;
+      };
+
+      if (!level?.trim()) {
+        res.status(400).json({ error: 'Level name is required.' });
+        return;
+      }
+
+      const c = Number(casualTotal);
+      const s = Number(sickTotal);
+      const e = Number(earnedTotal);
+      if (
+        !Number.isFinite(c) ||
+        !Number.isFinite(s) ||
+        !Number.isFinite(e) ||
+        c < 0 ||
+        s < 0 ||
+        e < 0 ||
+        c > 365 ||
+        s > 365 ||
+        e > 365
+      ) {
+        res.status(400).json({
+          error: 'Casual, Sick, and Earned leave totals must be between 0 and 365 days.',
+        });
+        return;
+      }
+
+      const cleanLevel = level.trim().slice(0, 40);
+      const policy = {
+        level: cleanLevel,
+        casualTotal: Math.round(c),
+        sickTotal: Math.round(s),
+        earnedTotal: Math.round(e),
+      };
+
+      const idx = db.levelLeavePolicies.findIndex(
+        (p) => p.level.trim().toLowerCase() === cleanLevel.toLowerCase()
+      );
+      if (idx >= 0) {
+        db.levelLeavePolicies[idx] = policy;
+      } else {
+        db.levelLeavePolicies.push(policy);
+      }
+
+      saveDb(db);
+      res.json({ policy, levelLeavePolicies: db.levelLeavePolicies });
+    }
+  );
+
+  app.delete(
+    '/api/admin/leave-policies/:level',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const targetLevel = decodeURIComponent(req.params.level).trim().toLowerCase();
+      const idx = db.levelLeavePolicies.findIndex(
+        (p) => p.level.trim().toLowerCase() === targetLevel
+      );
+      if (idx === -1) {
+        res.status(404).json({ error: 'Level leave policy not found.' });
+        return;
+      }
+      db.levelLeavePolicies.splice(idx, 1);
+      saveDb(db);
+      res.json({ ok: true, levelLeavePolicies: db.levelLeavePolicies });
     }
   );
 

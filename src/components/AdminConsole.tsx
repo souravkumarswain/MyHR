@@ -20,6 +20,7 @@ import type {
   Announcement,
   Department,
   Holiday,
+  LevelLeavePolicy,
   OfficeBranch,
   OfficeSettings,
   PrivateEmployee,
@@ -34,6 +35,7 @@ interface AdminConsoleProps {
   currentUserId: string;
   employees: PublicEmployee[];
   departments: Department[];
+  levelLeavePolicies: LevelLeavePolicy[];
   branches: OfficeBranch[];
   holidays: Holiday[];
   announcements: Announcement[];
@@ -46,6 +48,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   currentUserId,
   employees,
   departments,
+  levelLeavePolicies,
   branches,
   holidays,
   announcements,
@@ -77,6 +80,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     email: '',
     phone: '+91 98000 12345',
     department: departments[0]?.name || 'Engineering',
+    level: '',
     designation: '',
     role: 'EMPLOYEE' as Role,
     workMode: 'ONSITE' as WorkMode,
@@ -109,10 +113,28 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
 
-  // Department Form
+  // Department Add & Edit Forms (Level mandatory, Wing optional)
   const [deptName, setDeptName] = useState('');
   const [deptCode, setDeptCode] = useState('');
-  const [deptZone, setDeptZone] = useState('');
+  const [deptLevel, setDeptLevel] = useState('');
+  const [deptWing, setDeptWing] = useState('');
+  const [editingDept, setEditingDept] = useState<{
+    id: string;
+    name: string;
+    code: string;
+    level: string;
+    wing: string;
+    description: string;
+  } | null>(null);
+
+  // Level-based Leave Policies Form & Inline Edits
+  const [policyEdits, setPolicyEdits] = useState<
+    Record<string, { casualTotal: string; sickTotal: string; earnedTotal: string }>
+  >({});
+  const [newPolicyLevel, setNewPolicyLevel] = useState('');
+  const [newPolicyCasual, setNewPolicyCasual] = useState('12');
+  const [newPolicySick, setNewPolicySick] = useState('8');
+  const [newPolicyEarned, setNewPolicyEarned] = useState('15');
 
   // Branch Form
   const [branchName, setBranchName] = useState('');
@@ -194,6 +216,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           email: newEmp.email,
           phone: newEmp.phone,
           department: newEmp.department,
+          ...(newEmp.level.trim() ? { level: newEmp.level.trim() } : {}),
           designation: newEmp.designation,
           role: newEmp.role,
           workMode: newEmp.workMode,
@@ -217,6 +240,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         employeeCode: '',
         fullName: '',
         email: '',
+        level: '',
         designation: '',
         password: '',
       });
@@ -415,24 +439,63 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const handleCreateDept = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    if (!deptLevel.trim()) {
+      setFeedback({ type: 'err', text: 'Department Level is mandatory.' });
+      return;
+    }
     try {
       await apiFetch('/api/admin/departments', token, {
         method: 'POST',
         body: JSON.stringify({
           name: deptName,
           code: deptCode,
-          floorZone: deptZone,
+          level: deptLevel.trim(),
+          wing: deptWing.trim(),
         }),
       });
       setDeptName('');
       setDeptCode('');
-      setDeptZone('');
+      setDeptLevel('');
+      setDeptWing('');
       setFeedback({ type: 'ok', text: 'Department added to office structure.' });
       onRefresh();
     } catch (err) {
       setFeedback({
         type: 'err',
         text: err instanceof Error ? err.message : 'Failed to add department.',
+      });
+    }
+  };
+
+  const handleSaveEditDept = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDept) return;
+    setFeedback(null);
+    if (!editingDept.level.trim()) {
+      setFeedback({ type: 'err', text: 'Department Level is mandatory.' });
+      return;
+    }
+    try {
+      await apiFetch(`/api/admin/departments/${editingDept.id}`, token, {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: editingDept.name,
+          code: editingDept.code,
+          level: editingDept.level.trim(),
+          wing: editingDept.wing.trim(),
+          description: editingDept.description,
+        }),
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Updated department "${editingDept.name}" (${editingDept.level}).`,
+      });
+      setEditingDept(null);
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to update department.',
       });
     }
   };
@@ -449,6 +512,77 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
       setFeedback({
         type: 'err',
         text: err instanceof Error ? err.message : 'Failed to remove department.',
+      });
+    }
+  };
+
+  const handleSaveLevelPolicy = async (
+    level: string,
+    casualTotal: number,
+    sickTotal: number,
+    earnedTotal: number
+  ) => {
+    setFeedback(null);
+    try {
+      await apiFetch('/api/admin/leave-policies', token, {
+        method: 'PUT',
+        body: JSON.stringify({
+          level: level.trim(),
+          casualTotal,
+          sickTotal,
+          earnedTotal,
+        }),
+      });
+      setPolicyEdits((prev) => {
+        const next = { ...prev };
+        delete next[level];
+        return next;
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Saved leave balance policy for "${level.trim()}".`,
+      });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save level leave policy.',
+      });
+    }
+  };
+
+  const handleAddLevelPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPolicyLevel.trim()) {
+      setFeedback({ type: 'err', text: 'Please enter a level name.' });
+      return;
+    }
+    await handleSaveLevelPolicy(
+      newPolicyLevel.trim(),
+      Number(newPolicyCasual) || 0,
+      Number(newPolicySick) || 0,
+      Number(newPolicyEarned) || 0
+    );
+    setNewPolicyLevel('');
+  };
+
+  const handleDeleteLevelPolicy = async (level: string) => {
+    setFeedback(null);
+    try {
+      await apiFetch(
+        `/api/admin/leave-policies/${encodeURIComponent(level)}`,
+        token,
+        { method: 'DELETE' }
+      );
+      setFeedback({
+        type: 'ok',
+        text: `Removed custom leave policy for "${level}".`,
+      });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to remove leave policy.',
       });
     }
   };
@@ -1030,7 +1164,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
       {/* Organization Structure: Departments & Office Branches */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Departments */}
+        {/* Departments (Level Mandatory, Wing Optional) */}
         <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
           <form onSubmit={handleCreateDept} className="space-y-3">
             <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
@@ -1042,7 +1176,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 type="text"
                 value={deptName}
                 onChange={(e) => setDeptName(e.target.value)}
-                placeholder="Department name"
+                placeholder="Department name *"
                 required
                 className="col-span-2 px-3 py-2 text-xs border border-slate-300 rounded-lg"
               />
@@ -1050,18 +1184,38 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 type="text"
                 value={deptCode}
                 onChange={(e) => setDeptCode(e.target.value)}
-                placeholder="Code (FIN)"
+                placeholder="Code (FIN) *"
                 required
                 className="px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
               />
             </div>
-            <input
-              type="text"
-              value={deptZone}
-              onChange={(e) => setDeptZone(e.target.value)}
-              placeholder="Floor & Wing (e.g. Level 2 · South Wing)"
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Level <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={deptLevel}
+                  onChange={(e) => setDeptLevel(e.target.value)}
+                  placeholder="e.g. Level 4 or L3 (Required)"
+                  required
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Wing <span className="text-slate-400">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={deptWing}
+                  onChange={(e) => setDeptWing(e.target.value)}
+                  placeholder="e.g. North Wing (Optional)"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
             <button
               type="submit"
               className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
@@ -1072,7 +1226,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           </form>
 
           {departments.length > 0 && (
-            <div className="pt-3 border-t border-slate-100 space-y-2 max-h-52 overflow-y-auto">
+            <div className="pt-3 border-t border-slate-100 space-y-2 max-h-60 overflow-y-auto">
               {departments.map((dept) => (
                 <div
                   key={dept.id}
@@ -1086,17 +1240,37 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       </span>
                     </p>
                     <p className="text-[11px] text-slate-500 truncate">
-                      {dept.floorZone}
+                      <span className="font-medium text-teal-700">{dept.level}</span>
+                      {dept.wing ? ` · ${dept.wing}` : ''}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteDept(dept.id, dept.name)}
-                    className="px-2 py-1 rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-700 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    Remove
-                  </button>
+                  <div className="inline-flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingDept({
+                          id: dept.id,
+                          name: dept.name,
+                          code: dept.code,
+                          level: dept.level || '',
+                          wing: dept.wing || '',
+                          description: dept.description || '',
+                        })
+                      }
+                      className="px-2 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteDept(dept.id, dept.name)}
+                      className="px-2 py-1 rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Remove
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1188,6 +1362,241 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               ))}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Leave Balances by Level (Admin Customization) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-teal-600" />
+              Leave Balances by Level
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Customize annual Casual, Sick, and Earned leave days per Level.
+              Employees inherit their department&apos;s level quota automatically
+              unless given an individual override.
+            </p>
+          </div>
+        </div>
+
+        <form
+          onSubmit={handleAddLevelPolicy}
+          className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 p-3.5 rounded-lg bg-slate-50 border border-slate-200/80 text-xs items-end"
+        >
+          <div className="sm:col-span-2">
+            <label className="block font-medium text-slate-700 mb-1">
+              Level Name <span className="text-red-600">*</span>
+            </label>
+            <input
+              type="text"
+              value={newPolicyLevel}
+              onChange={(e) => setNewPolicyLevel(e.target.value)}
+              placeholder="e.g. Level 6 or Executive"
+              required
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            />
+          </div>
+          <div>
+            <label className="block font-medium text-slate-700 mb-1">
+              Casual Days
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={365}
+              value={newPolicyCasual}
+              onChange={(e) => setNewPolicyCasual(e.target.value)}
+              className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+            />
+          </div>
+          <div>
+            <label className="block font-medium text-slate-700 mb-1">
+              Sick Days
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={365}
+              value={newPolicySick}
+              onChange={(e) => setNewPolicySick(e.target.value)}
+              className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+            />
+          </div>
+          <div className="flex gap-2 items-end">
+            <div className="flex-1">
+              <label className="block font-medium text-slate-700 mb-1">
+                Earned
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={365}
+                value={newPolicyEarned}
+                onChange={(e) => setNewPolicyEarned(e.target.value)}
+                className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold whitespace-nowrap cursor-pointer"
+            >
+              Add Level
+            </button>
+          </div>
+        </form>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <th className="py-2.5 px-4 font-semibold">Level</th>
+                <th className="py-2.5 px-4 font-semibold">Linked Departments</th>
+                <th className="py-2.5 px-4 font-semibold">Casual (Days)</th>
+                <th className="py-2.5 px-4 font-semibold">Sick (Days)</th>
+                <th className="py-2.5 px-4 font-semibold">Earned (Days)</th>
+                <th className="py-2.5 px-4 font-semibold text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(() => {
+                const map = new Map<string, LevelLeavePolicy>();
+                levelLeavePolicies.forEach((p) => {
+                  map.set(p.level.trim().toLowerCase(), p);
+                });
+                departments.forEach((d) => {
+                  const lvl = d.level?.trim();
+                  if (lvl && !map.has(lvl.toLowerCase())) {
+                    map.set(lvl.toLowerCase(), {
+                      level: lvl,
+                      casualTotal: 12,
+                      sickTotal: 8,
+                      earnedTotal: 15,
+                    });
+                  }
+                });
+                const combined = Array.from(map.values());
+                if (combined.length === 0) {
+                  return (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="py-6 px-4 text-center text-slate-500"
+                      >
+                        No level leave policies configured yet. Add one above.
+                      </td>
+                    </tr>
+                  );
+                }
+                return combined.map((pol) => {
+                  const draft = policyEdits[pol.level] || {
+                    casualTotal: String(pol.casualTotal),
+                    sickTotal: String(pol.sickTotal),
+                    earnedTotal: String(pol.earnedTotal),
+                  };
+                  const linkedDepts = departments
+                    .filter(
+                      (d) =>
+                        (d.level || '').trim().toLowerCase() ===
+                        pol.level.trim().toLowerCase()
+                    )
+                    .map((d) => d.name);
+                  const isSavedPolicy = levelLeavePolicies.some(
+                    (p) =>
+                      p.level.trim().toLowerCase() ===
+                      pol.level.trim().toLowerCase()
+                  );
+
+                  return (
+                    <tr key={pol.level} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                        {pol.level}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-500">
+                        {linkedDepts.length > 0
+                          ? linkedDepts.join(', ')
+                          : 'Custom / Unlinked'}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <input
+                          type="number"
+                          min={0}
+                          max={365}
+                          value={draft.casualTotal}
+                          onChange={(e) =>
+                            setPolicyEdits((prev) => ({
+                              ...prev,
+                              [pol.level]: { ...draft, casualTotal: e.target.value },
+                            }))
+                          }
+                          className="w-20 px-2.5 py-1.5 font-mono border border-slate-300 rounded-md tabular-nums"
+                        />
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <input
+                          type="number"
+                          min={0}
+                          max={365}
+                          value={draft.sickTotal}
+                          onChange={(e) =>
+                            setPolicyEdits((prev) => ({
+                              ...prev,
+                              [pol.level]: { ...draft, sickTotal: e.target.value },
+                            }))
+                          }
+                          className="w-20 px-2.5 py-1.5 font-mono border border-slate-300 rounded-md tabular-nums"
+                        />
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <input
+                          type="number"
+                          min={0}
+                          max={365}
+                          value={draft.earnedTotal}
+                          onChange={(e) =>
+                            setPolicyEdits((prev) => ({
+                              ...prev,
+                              [pol.level]: { ...draft, earnedTotal: e.target.value },
+                            }))
+                          }
+                          className="w-20 px-2.5 py-1.5 font-mono border border-slate-300 rounded-md tabular-nums"
+                        />
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSaveLevelPolicy(
+                                pol.level,
+                                Number(draft.casualTotal) || 0,
+                                Number(draft.sickTotal) || 0,
+                                Number(draft.earnedTotal) || 0
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-md bg-teal-600 hover:bg-teal-700 text-white font-semibold cursor-pointer"
+                          >
+                            Save
+                          </button>
+                          {isSavedPolicy && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLevelPolicy(pol.level)}
+                              className="px-2 py-1.5 rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-700 font-medium inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                });
+              })()}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -1296,10 +1705,24 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 >
                   {departments.map((d) => (
                     <option key={d.id} value={d.name}>
-                      {d.name}
+                      {d.name} ({d.level})
                     </option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Level Override <span className="text-slate-400">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Inherits from Department"
+                  value={newEmp.level}
+                  onChange={(e) =>
+                    setNewEmp({ ...newEmp, level: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
               </div>
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
@@ -1490,10 +1913,24 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 >
                   {departments.map((d) => (
                     <option key={d.id} value={d.name}>
-                      {d.name}
+                      {d.name} ({d.level})
                     </option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Level <span className="text-slate-400">(Leave Policy Tier)</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Inherits from Department"
+                  value={editingEmp.level || ''}
+                  onChange={(e) =>
+                    setEditingEmp({ ...editingEmp, level: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
               </div>
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
@@ -1635,6 +2072,110 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               Disable premises geofence check for this employee (Permanent WFH)
             </label>
 
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-3 text-xs">
+              <label className="flex items-center gap-2 font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editingEmp.leaveOverride)}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      const dept = departments.find(
+                        (d) => d.name === editingEmp.department
+                      );
+                      const effLvl = (
+                        editingEmp.level?.trim() ||
+                        dept?.level ||
+                        ''
+                      ).toLowerCase();
+                      const pol = levelLeavePolicies.find(
+                        (p) => p.level.trim().toLowerCase() === effLvl
+                      );
+                      setEditingEmp({
+                        ...editingEmp,
+                        leaveOverride: {
+                          casualTotal: pol?.casualTotal ?? 12,
+                          sickTotal: pol?.sickTotal ?? 8,
+                          earnedTotal: pol?.earnedTotal ?? 15,
+                        },
+                      });
+                    } else {
+                      setEditingEmp({ ...editingEmp, leaveOverride: null });
+                    }
+                  }}
+                  className="rounded border-slate-300 accent-teal-600"
+                />
+                Override level-based leave balances for this employee
+              </label>
+
+              {editingEmp.leaveOverride && (
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Casual Days
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={365}
+                      value={editingEmp.leaveOverride.casualTotal}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          leaveOverride: {
+                            ...editingEmp.leaveOverride!,
+                            casualTotal: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Sick Days
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={365}
+                      value={editingEmp.leaveOverride.sickTotal}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          leaveOverride: {
+                            ...editingEmp.leaveOverride!,
+                            sickTotal: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Earned Days
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={365}
+                      value={editingEmp.leaveOverride.earnedTotal}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          leaveOverride: {
+                            ...editingEmp.leaveOverride!,
+                            earnedTotal: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 font-mono border border-slate-300 rounded-md bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1648,6 +2189,119 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 className="px-4 py-2 rounded-lg bg-[#081116] hover:bg-slate-900 text-white text-xs font-semibold cursor-pointer"
               >
                 Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Org Department Modal */}
+      {editingDept && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveEditDept}
+            className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-slate-900">
+                Edit Org Department
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingDept(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 text-xs">
+              <div className="col-span-2">
+                <label className="block font-medium text-slate-700 mb-1">
+                  Department Name <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editingDept.name}
+                  onChange={(e) =>
+                    setEditingDept({ ...editingDept, name: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Code <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editingDept.code}
+                  onChange={(e) =>
+                    setEditingDept({ ...editingDept, code: e.target.value })
+                  }
+                  className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="col-span-3 sm:col-span-1">
+                <label className="block font-medium text-slate-700 mb-1">
+                  Level <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editingDept.level}
+                  onChange={(e) =>
+                    setEditingDept({ ...editingDept, level: e.target.value })
+                  }
+                  placeholder="e.g. Level 4"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="col-span-3 sm:col-span-2">
+                <label className="block font-medium text-slate-700 mb-1">
+                  Wing <span className="text-slate-400">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={editingDept.wing}
+                  onChange={(e) =>
+                    setEditingDept({ ...editingDept, wing: e.target.value })
+                  }
+                  placeholder="Leave blank if not applicable"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="col-span-3">
+                <label className="block font-medium text-slate-700 mb-1">
+                  Description
+                </label>
+                <textarea
+                  rows={2}
+                  value={editingDept.description}
+                  onChange={(e) =>
+                    setEditingDept({
+                      ...editingDept,
+                      description: e.target.value,
+                    })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingDept(null)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Save Department
               </button>
             </div>
           </form>
