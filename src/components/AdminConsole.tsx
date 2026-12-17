@@ -2026,7 +2026,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                             }
                             className="block text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
                           >
-                            Reset to emoji
+                            Reset to default icon
                           </button>
                         )}
                       </div>
@@ -2050,9 +2050,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         }}
                         className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
                       >
-                        <option value="MALE">Male (👨)</option>
-                        <option value="FEMALE">Female (👩)</option>
-                        <option value="OTHER">Other (🧑)</option>
+                        <option value="MALE">Male</option>
+                        <option value="FEMALE">Female</option>
+                        <option value="OTHER">Other</option>
                         <option value="PREFER_NOT_TO_SAY">Prefer not to say</option>
                       </select>
                     </div>
@@ -2753,7 +2753,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     className="flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    Use Gender Emoji
+                    Use Default Icon
                   </button>
                 </div>
               </div>
@@ -2775,9 +2775,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   }}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
                 >
-                  <option value="MALE">Male (👨)</option>
-                  <option value="FEMALE">Female (👩)</option>
-                  <option value="OTHER">Other (🧑)</option>
+                  <option value="MALE">Male</option>
+                  <option value="FEMALE">Female</option>
+                  <option value="OTHER">Other</option>
                   <option value="PREFER_NOT_TO_SAY">Prefer not to say</option>
                 </select>
               </div>
