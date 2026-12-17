@@ -29,6 +29,7 @@ import type {
   AssetCategory,
   CandidateStage,
   ExpenseCategory,
+  Gender,
   LeaveBalance,
   LeaveType,
   Role,
@@ -51,6 +52,59 @@ interface TokenPayload {
 interface AuthedRequest extends Request {
   currentUser?: StoredEmployee;
   company?: DatabaseState;
+}
+
+function parseGender(val: unknown): Gender | undefined {
+  if (
+    val === 'MALE' ||
+    val === 'FEMALE' ||
+    val === 'OTHER' ||
+    val === 'PREFER_NOT_TO_SAY'
+  ) {
+    return val;
+  }
+  return undefined;
+}
+
+function genderPlaceholderAvatar(gender?: Gender): string {
+  if (gender === 'FEMALE') return 'emoji:FEMALE';
+  if (gender === 'MALE') return 'emoji:MALE';
+  return 'emoji:OTHER';
+}
+
+function sanitizeAvatarUrl(
+  raw: unknown,
+  gender?: Gender
+): { ok: true; value: string } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: genderPlaceholderAvatar(gender) };
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Invalid profile picture value.' };
+  }
+  const val = raw.trim();
+  if (!val || val === 'emoji:AUTO') {
+    return { ok: true, value: genderPlaceholderAvatar(gender) };
+  }
+  if (val === 'emoji:MALE' || val === 'emoji:FEMALE' || val === 'emoji:OTHER') {
+    return { ok: true, value: genderPlaceholderAvatar(gender) || val };
+  }
+  if (val.startsWith('/src/assets/') || val.startsWith('/assets/')) {
+    return { ok: true, value: val.slice(0, 300) };
+  }
+  if (/^https?:\/\/\S+$/i.test(val) && val.length <= 500) {
+    return { ok: true, value: val };
+  }
+  if (
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(val) &&
+    val.length <= 400000
+  ) {
+    return { ok: true, value: val };
+  }
+  return {
+    ok: false,
+    error: 'Profile picture must be a PNG, JPEG, WEBP, GIF image (max 300 KB) or an HTTPS image URL.',
+  };
 }
 
 function signToken(payload: TokenPayload): string {
@@ -516,6 +570,9 @@ async function startServer() {
       officeBranch?: unknown;
       address?: unknown;
       bloodGroup?: unknown;
+      gender?: unknown;
+      nationality?: unknown;
+      avatarUrl?: unknown;
       emergencyContactName?: unknown;
       emergencyContactPhone?: unknown;
       editedFields?: unknown;
@@ -530,11 +587,34 @@ async function startServer() {
       return;
     }
 
+    const nextGender =
+      body.gender === ''
+        ? undefined
+        : parseGender(body.gender) ?? existing.gender;
+
+    let nextAvatarUrl = existing.avatarUrl;
+    if (body.avatarUrl !== undefined) {
+      const checked = sanitizeAvatarUrl(body.avatarUrl, nextGender);
+      if (!checked.ok) {
+        res.status(400).json({ error: checked.error });
+        return;
+      }
+      nextAvatarUrl = checked.value;
+    } else if (
+      nextGender &&
+      (!existing.avatarUrl || existing.avatarUrl.startsWith('emoji:'))
+    ) {
+      nextAvatarUrl = genderPlaceholderAvatar(nextGender);
+    }
+
     const allowedKeys = new Set([
       'personalEmail',
       'officeBranch',
       'address',
       'bloodGroup',
+      'gender',
+      'nationality',
+      'avatarUrl',
       'emergencyContactName',
       'emergencyContactPhone',
     ]);
@@ -559,6 +639,12 @@ async function startServer() {
       panNumber: existing.panNumber,
       aadhaarNumber: existing.aadhaarNumber,
       salary: existing.salary,
+      avatarUrl: nextAvatarUrl,
+      ...(nextGender ? { gender: nextGender } : { gender: undefined }),
+      nationality:
+        typeof body.nationality === 'string'
+          ? body.nationality.trim().slice(0, 60)
+          : existing.nationality,
       personalEmail:
         typeof body.personalEmail === 'string'
           ? body.personalEmail.trim().slice(0, 120)
@@ -1187,8 +1273,13 @@ async function startServer() {
       return;
     }
 
-    const avatarUrl =
-      body.avatarUrl || AVATAR_POOL[db.employees.length % AVATAR_POOL.length];
+    const parsedGender = parseGender(body.gender) ?? 'MALE';
+    const avatarCheck = sanitizeAvatarUrl(body.avatarUrl, parsedGender);
+    if (!avatarCheck.ok) {
+      res.status(400).json({ error: avatarCheck.error });
+      return;
+    }
+    const avatarUrl = avatarCheck.value;
 
     const panMasked =
       rawPan.length >= 6
@@ -1202,6 +1293,16 @@ async function startServer() {
       const n = Number(val ?? fallback);
       return Number.isFinite(n) && n >= 0 ? Math.round(n) : fallback;
     };
+
+    const rawAccNumber =
+      typeof body.salary?.accountNumber === 'string'
+        ? body.salary.accountNumber.replace(/\s+/g, '').trim().slice(0, 24)
+        : '';
+    const derivedLast4 = rawAccNumber
+      ? rawAccNumber.slice(-4)
+      : typeof body.salary?.accountLast4 === 'string'
+      ? body.salary.accountLast4.trim().slice(0, 4)
+      : '';
 
     const newEmployee: StoredEmployee = {
       id: `emp_${Date.now()}`,
@@ -1229,6 +1330,11 @@ async function startServer() {
       bloodGroup:
         typeof body.bloodGroup === 'string'
           ? body.bloodGroup.trim().slice(0, 10)
+          : '',
+      gender: parsedGender,
+      nationality:
+        typeof body.nationality === 'string'
+          ? body.nationality.trim().slice(0, 60)
           : '',
       address:
         typeof body.address === 'string'
@@ -1269,8 +1375,34 @@ async function startServer() {
           typeof body.salary?.otherDeductionNote === 'string'
             ? body.salary.otherDeductionNote.trim().slice(0, 80)
             : '',
-        bankName: body.salary?.bankName || 'HDFC Corporate Bank',
-        accountLast4: body.salary?.accountLast4 || '4401',
+        bankName:
+          typeof body.salary?.bankName === 'string'
+            ? body.salary.bankName.trim().slice(0, 80)
+            : '',
+        accountHolderName:
+          typeof body.salary?.accountHolderName === 'string'
+            ? body.salary.accountHolderName.trim().slice(0, 80)
+            : body.fullName.trim().slice(0, 80),
+        accountNumber: rawAccNumber,
+        accountLast4: derivedLast4,
+        ifscCode:
+          typeof body.salary?.ifscCode === 'string'
+            ? body.salary.ifscCode.trim().toUpperCase().slice(0, 15)
+            : '',
+        bankBranch:
+          typeof body.salary?.bankBranch === 'string'
+            ? body.salary.bankBranch.trim().slice(0, 100)
+            : '',
+        accountType:
+          body.salary?.accountType === 'SAVINGS' ||
+          body.salary?.accountType === 'CURRENT' ||
+          body.salary?.accountType === 'SALARY'
+            ? body.salary.accountType
+            : 'SALARY',
+        upiId:
+          typeof body.salary?.upiId === 'string'
+            ? body.salary.upiId.trim().slice(0, 80)
+            : '',
         panMasked,
         uanNumber: rawUan || 'Not Assigned',
         currency: body.salary?.currency || 'INR',
@@ -1298,6 +1430,31 @@ async function startServer() {
 
       const existing = db.employees[idx];
       const body = req.body as Partial<StoredEmployee>;
+      const editGender = parseGender(body.gender) ?? existing.gender;
+      let editAvatarUrl = existing.avatarUrl;
+      if (body.avatarUrl !== undefined) {
+        const avCheck = sanitizeAvatarUrl(body.avatarUrl, editGender);
+        if (!avCheck.ok) {
+          res.status(400).json({ error: avCheck.error });
+          return;
+        }
+        editAvatarUrl = avCheck.value;
+      } else if (
+        editGender &&
+        (!existing.avatarUrl || existing.avatarUrl.startsWith('emoji:'))
+      ) {
+        editAvatarUrl = genderPlaceholderAvatar(editGender);
+      }
+
+      const editAccNumber =
+        typeof body.salary?.accountNumber === 'string'
+          ? body.salary.accountNumber.replace(/\s+/g, '').trim().slice(0, 24)
+          : existing.salary.accountNumber ?? '';
+      const editAccLast4 = editAccNumber
+        ? editAccNumber.slice(-4)
+        : typeof body.salary?.accountLast4 === 'string' && body.salary.accountLast4.trim()
+        ? body.salary.accountLast4.trim().slice(0, 4)
+        : existing.salary.accountLast4;
 
       const updated: StoredEmployee = {
         ...existing,
@@ -1329,6 +1486,12 @@ async function startServer() {
           typeof body.bloodGroup === 'string'
             ? body.bloodGroup.trim().slice(0, 10)
             : existing.bloodGroup,
+        ...(editGender ? { gender: editGender } : {}),
+        nationality:
+          typeof body.nationality === 'string'
+            ? body.nationality.trim().slice(0, 60)
+            : existing.nationality,
+        avatarUrl: editAvatarUrl,
         address:
           typeof body.address === 'string'
             ? body.address.trim().slice(0, 200)
@@ -1428,8 +1591,34 @@ async function startServer() {
                 typeof body.salary.otherDeductionNote === 'string'
                   ? body.salary.otherDeductionNote.trim().slice(0, 80)
                   : existing.salary.otherDeductionNote ?? '',
-              bankName: body.salary.bankName || existing.salary.bankName,
-              accountLast4: body.salary.accountLast4 || existing.salary.accountLast4,
+              bankName:
+                typeof body.salary.bankName === 'string'
+                  ? body.salary.bankName.trim().slice(0, 80)
+                  : existing.salary.bankName,
+              accountHolderName:
+                typeof body.salary.accountHolderName === 'string'
+                  ? body.salary.accountHolderName.trim().slice(0, 80)
+                  : existing.salary.accountHolderName ?? existing.fullName,
+              accountNumber: editAccNumber,
+              accountLast4: editAccLast4,
+              ifscCode:
+                typeof body.salary.ifscCode === 'string'
+                  ? body.salary.ifscCode.trim().toUpperCase().slice(0, 15)
+                  : existing.salary.ifscCode ?? '',
+              bankBranch:
+                typeof body.salary.bankBranch === 'string'
+                  ? body.salary.bankBranch.trim().slice(0, 100)
+                  : existing.salary.bankBranch ?? '',
+              accountType:
+                body.salary.accountType === 'SAVINGS' ||
+                body.salary.accountType === 'CURRENT' ||
+                body.salary.accountType === 'SALARY'
+                  ? body.salary.accountType
+                  : existing.salary.accountType ?? 'SALARY',
+              upiId:
+                typeof body.salary.upiId === 'string'
+                  ? body.salary.upiId.trim().slice(0, 80)
+                  : existing.salary.upiId ?? '',
               panMasked:
                 typeof body.panNumber === 'string' && body.panNumber.trim().length >= 6
                   ? `${body.panNumber.trim().toUpperCase().slice(0, 5)}****${body.panNumber

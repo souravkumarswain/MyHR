@@ -18,6 +18,7 @@ import type {
   OfficeSettings,
   PublicEmployee,
 } from '../types';
+import { EmployeeAvatar } from './EmployeeAvatar';
 
 interface DirectoryAndStructureProps {
   employees: PublicEmployee[];
@@ -82,11 +83,12 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
           onClick={() => setSelectedPeer(emp)}
           className="w-full sm:w-auto min-w-[280px] text-left p-3.5 rounded-xl bg-white border border-slate-200 hover:border-blue-400 transition-colors flex items-center gap-3 cursor-pointer"
         >
-          <img
-            src={emp.avatarUrl}
-            alt={emp.fullName}
-            referrerPolicy="no-referrer"
-            className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0"
+          <EmployeeAvatar
+            avatarUrl={emp.avatarUrl}
+            gender={emp.gender}
+            name={emp.fullName}
+            className="w-10 h-10 rounded-full border border-slate-200 shrink-0"
+            emojiTextClass="text-lg"
           />
           <div className="min-w-0">
             <p className="text-sm font-semibold text-slate-900 truncate">
@@ -184,11 +186,12 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
                 className="text-left bg-white border border-slate-200 hover:border-blue-400 rounded-xl p-5 transition-colors cursor-pointer"
               >
                 <div className="flex items-start gap-3.5">
-                  <img
-                    src={emp.avatarUrl}
-                    alt={emp.fullName}
-                    referrerPolicy="no-referrer"
-                    className="w-12 h-12 rounded-full object-cover border border-slate-200 shrink-0"
+                  <EmployeeAvatar
+                    avatarUrl={emp.avatarUrl}
+                    gender={emp.gender}
+                    name={emp.fullName}
+                    className="w-12 h-12 rounded-full border border-slate-200 shrink-0"
+                    emojiTextClass="text-xl"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
@@ -266,7 +269,11 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
                     </p>
                     <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
                       <span>Lead: {dept.headName}</span>
-                      <span>{dept.floorZone}</span>
+                      <span>
+                        {dept.wing?.trim()
+                          ? `${dept.level} · ${dept.wing}`
+                          : dept.level || dept.floorZone}
+                      </span>
                     </div>
                   </div>
                 );
@@ -386,11 +393,12 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
           <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-4">
-                <img
-                  src={selectedPeer.avatarUrl}
-                  alt={selectedPeer.fullName}
-                  referrerPolicy="no-referrer"
-                  className="w-16 h-16 rounded-full object-cover border border-slate-200"
+                <EmployeeAvatar
+                  avatarUrl={selectedPeer.avatarUrl}
+                  gender={selectedPeer.gender}
+                  name={selectedPeer.fullName}
+                  className="w-16 h-16 rounded-full border border-slate-200 shrink-0"
+                  emojiTextClass="text-3xl"
                 />
                 <div>
                   <p className="text-xs font-mono text-slate-500">

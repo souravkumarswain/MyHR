@@ -9,6 +9,7 @@ import type {
   Department,
   EngagementPoll,
   ExpenseClaim,
+  Gender,
   HelpdeskTicket,
   Holiday,
   JobOpening,
@@ -40,6 +41,8 @@ export interface StoredEmployee {
   emergencyContactName: string;
   emergencyContactPhone: string;
   bloodGroup: string;
+  gender?: Gender;
+  nationality?: string;
   address: string;
   panNumber?: string;
   aadhaarNumber?: string;
@@ -1360,6 +1363,7 @@ export function toPublicEmployee(
     officeBranch: emp.officeBranch,
     joiningDate: emp.joiningDate,
     avatarUrl: emp.avatarUrl,
+    ...(emp.gender ? { gender: emp.gender } : {}),
     workMode: emp.workMode,
     isWfhExempt: emp.isWfhExempt,
     shiftName: emp.shiftName,
@@ -1383,6 +1387,7 @@ export function toPrivateEmployee(
     emergencyContactName: emp.emergencyContactName,
     emergencyContactPhone: emp.emergencyContactPhone,
     bloodGroup: emp.bloodGroup,
+    ...(emp.nationality ? { nationality: emp.nationality } : {}),
     address: emp.address,
     ...(includeSalary && emp.panNumber ? { panNumber: emp.panNumber } : {}),
     ...(includeSalary && emp.aadhaarNumber ? { aadhaarNumber: emp.aadhaarNumber } : {}),

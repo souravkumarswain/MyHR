@@ -37,6 +37,7 @@ import { AttendanceAndRequests } from './components/AttendanceAndRequests';
 import { DirectoryAndStructure } from './components/DirectoryAndStructure';
 import { MyProfileAndPayroll } from './components/MyProfileAndPayroll';
 import { AdminConsole } from './components/AdminConsole';
+import { EmployeeAvatar } from './components/EmployeeAvatar';
 import {
   ExpenseView,
   PerformanceView,
@@ -290,11 +291,12 @@ export default function App() {
 
         <div className="px-4 py-4 border-b border-slate-800/80 shrink-0">
           <div className="flex items-center gap-3">
-            <img
-              src={user.avatarUrl}
-              alt={user.fullName}
-              referrerPolicy="no-referrer"
-              className="w-10 h-10 rounded-full object-cover border border-slate-700 shrink-0"
+            <EmployeeAvatar
+              avatarUrl={user.avatarUrl}
+              gender={user.gender}
+              name={user.fullName}
+              className="w-10 h-10 rounded-full border border-slate-700 shrink-0"
+              emojiTextClass="text-lg"
             />
             <div className="min-w-0">
               <p className="text-sm font-semibold text-white truncate">

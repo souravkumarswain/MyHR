@@ -11,14 +11,17 @@ import {
   Megaphone,
   Navigation,
   Plus,
+  RotateCcw,
   Shield,
   Trash2,
+  Upload,
   UserPlus,
   X,
 } from 'lucide-react';
 import type {
   Announcement,
   Department,
+  Gender,
   Holiday,
   LevelLeavePolicy,
   OfficeBranch,
@@ -29,6 +32,12 @@ import type {
   WorkMode,
 } from '../types';
 import { apiFetch, formatCurrency } from '../lib/api';
+import {
+  EmployeeAvatar,
+  getGenderEmojiPlaceholder,
+  isEmojiPlaceholder,
+  readAvatarFileAsDataUrl,
+} from './EmployeeAvatar';
 
 interface AdminConsoleProps {
   token: string;
@@ -82,6 +91,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     fullName: '',
     email: '',
     phone: '+91 98000 12345',
+    gender: 'MALE' as Gender,
+    nationality: '',
+    avatarUrl: '',
     panNumber: '',
     aadhaarNumber: '',
     uanNumber: '',
@@ -92,6 +104,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     workMode: 'ONSITE' as WorkMode,
     isWfhExempt: false,
     password: '',
+    bankName: '',
+    accountHolderName: '',
+    accountNumber: '',
+    ifscCode: '',
+    bankBranch: '',
+    accountType: 'SALARY' as 'SALARY' | 'SAVINGS' | 'CURRENT',
+    upiId: '',
     basic: 55000,
     hra: 22000,
     medicalAllowance: 1500,
@@ -263,6 +282,10 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           fullName: newEmp.fullName,
           email: newEmp.email,
           phone: newEmp.phone,
+          gender: newEmp.gender,
+          nationality: newEmp.nationality.trim(),
+          avatarUrl:
+            newEmp.avatarUrl || getGenderEmojiPlaceholder(newEmp.gender),
           panNumber: newEmp.panNumber.trim().toUpperCase(),
           aadhaarNumber: newEmp.aadhaarNumber.replace(/[\s-]/g, '').trim(),
           department: newEmp.department,
@@ -287,6 +310,14 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             otherDeduction: Number(newEmp.otherDeduction) || 0,
             otherDeductionNote: newEmp.otherDeductionNote.trim(),
             uanNumber: newEmp.uanNumber.trim(),
+            bankName: newEmp.bankName.trim(),
+            accountHolderName:
+              newEmp.accountHolderName.trim() || newEmp.fullName.trim(),
+            accountNumber: newEmp.accountNumber.replace(/\s+/g, '').trim(),
+            ifscCode: newEmp.ifscCode.trim().toUpperCase(),
+            bankBranch: newEmp.bankBranch.trim(),
+            accountType: newEmp.accountType,
+            upiId: newEmp.upiId.trim(),
           },
         }),
       });
@@ -298,12 +329,22 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         employeeCode: '',
         fullName: '',
         email: '',
+        gender: 'MALE',
+        nationality: '',
+        avatarUrl: '',
         panNumber: '',
         aadhaarNumber: '',
         uanNumber: '',
         level: '',
         designation: '',
         password: '',
+        bankName: '',
+        accountHolderName: '',
+        accountNumber: '',
+        ifscCode: '',
+        bankBranch: '',
+        accountType: 'SALARY',
+        upiId: '',
         overtimeAllowance: 0,
         otherDeduction: 0,
         otherDeductionNote: '',
@@ -807,11 +848,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   <tr key={emp.id} className="hover:bg-slate-50/70">
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-3">
-                        <img
-                          src={emp.avatarUrl}
-                          alt={emp.fullName}
-                          referrerPolicy="no-referrer"
-                          className="w-8 h-8 rounded-full object-cover border border-slate-200"
+                        <EmployeeAvatar
+                          avatarUrl={emp.avatarUrl}
+                          gender={emp.gender}
+                          name={emp.fullName}
+                          className="w-8 h-8 rounded-full border border-slate-200 shrink-0"
+                          emojiTextClass="text-base"
                         />
                         <div>
                           <p className="font-semibold text-slate-900">{emp.fullName}</p>
@@ -1933,6 +1975,231 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </div>
                 </div>
 
+                {/* Gender, Nationality & Profile Picture Placeholder */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
+                  <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
+                    Demographics & Profile Picture
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center text-xs">
+                    <div className="flex items-center gap-3 sm:col-span-1">
+                      <EmployeeAvatar
+                        avatarUrl={
+                          newEmp.avatarUrl ||
+                          getGenderEmojiPlaceholder(newEmp.gender)
+                        }
+                        gender={newEmp.gender}
+                        name={newEmp.fullName || 'New Employee'}
+                        className="w-14 h-14 rounded-full border border-slate-200 shrink-0"
+                        emojiTextClass="text-2xl"
+                      />
+                      <div className="space-y-1.5">
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                          <Upload className="w-3 h-3" />
+                          <span>Upload Photo</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              try {
+                                const dataUrl = await readAvatarFileAsDataUrl(file);
+                                setNewEmp((prev) => ({ ...prev, avatarUrl: dataUrl }));
+                                setAddModalError('');
+                              } catch (err) {
+                                setAddModalError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Could not read image.'
+                                );
+                              }
+                            }}
+                          />
+                        </label>
+                        {!isEmojiPlaceholder(newEmp.avatarUrl) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewEmp((prev) => ({ ...prev, avatarUrl: '' }))
+                            }
+                            className="block text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                          >
+                            Reset to emoji
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Gender
+                      </label>
+                      <select
+                        value={newEmp.gender}
+                        onChange={(e) => {
+                          const g = e.target.value as Gender;
+                          setNewEmp((prev) => ({
+                            ...prev,
+                            gender: g,
+                            avatarUrl: isEmojiPlaceholder(prev.avatarUrl)
+                              ? getGenderEmojiPlaceholder(g)
+                              : prev.avatarUrl,
+                          }));
+                        }}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="MALE">Male (👨)</option>
+                        <option value="FEMALE">Female (👩)</option>
+                        <option value="OTHER">Other (🧑)</option>
+                        <option value="PREFER_NOT_TO_SAY">Prefer not to say</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Nationality
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Indian"
+                        value={newEmp.nationality}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, nationality: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bank Details for Salary Disbursement */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
+                  <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
+                    Bank Details (For Salary Disbursement)
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Name on Bank Record
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. As per passbook"
+                        value={newEmp.accountHolderName}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            accountHolderName: e.target.value,
+                          })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Bank Name
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. HDFC Bank"
+                        value={newEmp.bankName}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, bankName: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Account Number
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. 50100234891234"
+                        value={newEmp.accountNumber}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            accountNumber: e.target.value.replace(/\s+/g, ''),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        IFSC Code
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. HDFC0001234"
+                        value={newEmp.ifscCode}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            ifscCode: e.target.value.toUpperCase(),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono uppercase border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Bank Branch
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Indiranagar, Bengaluru"
+                        value={newEmp.bankBranch}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, bankBranch: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block font-medium text-slate-700 mb-1">
+                          Acct Type
+                        </label>
+                        <select
+                          value={newEmp.accountType}
+                          onChange={(e) =>
+                            setNewEmp({
+                              ...newEmp,
+                              accountType: e.target.value as
+                                | 'SALARY'
+                                | 'SAVINGS'
+                                | 'CURRENT',
+                            })
+                          }
+                          className="w-full px-2 py-2 border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value="SALARY">Salary</option>
+                          <option value="SAVINGS">Savings</option>
+                          <option value="CURRENT">Current</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-medium text-slate-700 mb-1">
+                          UPI ID (Opt.)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. name@okicici"
+                          value={newEmp.upiId}
+                          onChange={(e) =>
+                            setNewEmp({ ...newEmp, upiId: e.target.value })
+                          }
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Salary Structure: Earnings */}
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
                   <div className="flex items-center justify-between">
@@ -2217,15 +2484,32 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             ) : (
               /* Step 2: Admin Salary Structure & Employee Overview Before Saving */
               <div className="space-y-5">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                  <div>
-                    <p className="text-slate-400">Employee</p>
-                    <p className="font-semibold text-slate-900 mt-0.5">
-                      {newEmp.fullName}
-                    </p>
-                    <p className="font-mono text-[11px] text-slate-500">
-                      {newEmp.employeeCode.toUpperCase()} · {newEmp.role}
-                    </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                  <div className="flex items-center gap-3">
+                    <EmployeeAvatar
+                      avatarUrl={
+                        newEmp.avatarUrl ||
+                        getGenderEmojiPlaceholder(newEmp.gender)
+                      }
+                      gender={newEmp.gender}
+                      name={newEmp.fullName || 'New Employee'}
+                      className="w-11 h-11 rounded-full border border-slate-200 shrink-0"
+                      emojiTextClass="text-xl"
+                    />
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 truncate">
+                        {newEmp.fullName}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {newEmp.employeeCode.toUpperCase()} · {newEmp.role}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {newEmp.gender}
+                        {newEmp.nationality.trim()
+                          ? ` · ${newEmp.nationality.trim()}`
+                          : ''}
+                      </p>
+                    </div>
                   </div>
                   <div>
                     <p className="text-slate-400">Department & Role</p>
@@ -2246,12 +2530,36 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     </p>
                   </div>
                   <div>
-                    <p className="text-slate-400">UAN Number</p>
+                    <p className="text-slate-400">UAN & Email</p>
                     <p className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
                       {newEmp.uanNumber.trim() || 'Not Assigned'}
                     </p>
                     <p className="text-[11px] text-slate-500 truncate">
                       {newEmp.email}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Bank Details Overview */}
+                <div className="p-3.5 rounded-xl bg-white border border-slate-200 text-xs grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <div>
+                    <p className="text-slate-400">Name on Bank Record</p>
+                    <p className="font-semibold text-slate-900 mt-0.5">
+                      {newEmp.accountHolderName.trim() || newEmp.fullName}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">Bank & Branch</p>
+                    <p className="font-semibold text-slate-900 mt-0.5">
+                      {newEmp.bankName.trim() || '—'}
+                      {newEmp.bankBranch.trim() ? ` · ${newEmp.bankBranch.trim()}` : ''}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">Account No. & IFSC</p>
+                    <p className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                      {newEmp.accountNumber.trim() || '—'}{' '}
+                      {newEmp.ifscCode.trim() ? `· ${newEmp.ifscCode.trim().toUpperCase()}` : ''}
                     </p>
                   </div>
                 </div>
@@ -2377,7 +2685,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4 overflow-y-auto">
           <form
             onSubmit={handleSaveEditEmployee}
-            className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 my-8"
+            className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 my-8 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <div>
@@ -2395,6 +2703,98 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               >
                 <X className="w-5 h-5" />
               </button>
+            </div>
+
+            {/* Profile Picture & Demographics (Admin Editable) */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center text-xs">
+              <div className="flex items-center gap-3">
+                <EmployeeAvatar
+                  avatarUrl={editingEmp.avatarUrl}
+                  gender={editingEmp.gender}
+                  name={editingEmp.fullName}
+                  className="w-12 h-12 rounded-full border border-slate-200 shrink-0"
+                  emojiTextClass="text-2xl"
+                />
+                <div className="space-y-1">
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                    <Upload className="w-3 h-3" />
+                    <span>Change Photo</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file || !editingEmp) return;
+                        try {
+                          const dataUrl = await readAvatarFileAsDataUrl(file);
+                          setEditingEmp({ ...editingEmp, avatarUrl: dataUrl });
+                        } catch (err) {
+                          setFeedback({
+                            type: 'err',
+                            text:
+                              err instanceof Error
+                                ? err.message
+                                : 'Could not load image.',
+                          });
+                        }
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingEmp({
+                        ...editingEmp,
+                        avatarUrl: getGenderEmojiPlaceholder(editingEmp.gender),
+                      })
+                    }
+                    className="flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Use Gender Emoji
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Gender
+                </label>
+                <select
+                  value={editingEmp.gender || 'MALE'}
+                  onChange={(e) => {
+                    const g = e.target.value as Gender;
+                    setEditingEmp({
+                      ...editingEmp,
+                      gender: g,
+                      avatarUrl: isEmojiPlaceholder(editingEmp.avatarUrl)
+                        ? getGenderEmojiPlaceholder(g)
+                        : editingEmp.avatarUrl,
+                    });
+                  }}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="MALE">Male (👨)</option>
+                  <option value="FEMALE">Female (👩)</option>
+                  <option value="OTHER">Other (🧑)</option>
+                  <option value="PREFER_NOT_TO_SAY">Prefer not to say</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Nationality
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Indian"
+                  value={editingEmp.nationality || ''}
+                  onChange={(e) =>
+                    setEditingEmp({ ...editingEmp, nationality: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -2557,6 +2957,151 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       }
                       className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
                     />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Name on Bank Record
+                    </label>
+                    <input
+                      type="text"
+                      value={editingEmp.salary.accountHolderName ?? ''}
+                      placeholder="As per bank passbook"
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            accountHolderName: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Bank Name
+                    </label>
+                    <input
+                      type="text"
+                      value={editingEmp.salary.bankName}
+                      placeholder="e.g. HDFC Bank"
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            bankName: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Bank Account Number
+                    </label>
+                    <input
+                      type="text"
+                      value={editingEmp.salary.accountNumber ?? ''}
+                      placeholder={`•••• ${editingEmp.salary.accountLast4 || '4401'}`}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            accountNumber: e.target.value.replace(/\s+/g, ''),
+                            accountLast4: e.target.value
+                              .replace(/\s+/g, '')
+                              .slice(-4),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      IFSC Code
+                    </label>
+                    <input
+                      type="text"
+                      value={editingEmp.salary.ifscCode ?? ''}
+                      placeholder="e.g. HDFC0001234"
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            ifscCode: e.target.value.toUpperCase(),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono uppercase border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Bank Branch
+                    </label>
+                    <input
+                      type="text"
+                      value={editingEmp.salary.bankBranch ?? ''}
+                      placeholder="e.g. Indiranagar, Bengaluru"
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            bankBranch: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Account Type / UPI ID
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={editingEmp.salary.accountType || 'SALARY'}
+                        onChange={(e) =>
+                          setEditingEmp({
+                            ...editingEmp,
+                            salary: {
+                              ...editingEmp.salary!,
+                              accountType: e.target.value as
+                                | 'SALARY'
+                                | 'SAVINGS'
+                                | 'CURRENT',
+                            },
+                          })
+                        }
+                        className="w-full px-2 py-2 border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="SALARY">Salary</option>
+                        <option value="SAVINGS">Savings</option>
+                        <option value="CURRENT">Current</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={editingEmp.salary.upiId ?? ''}
+                        placeholder="UPI ID"
+                        onChange={(e) =>
+                          setEditingEmp({
+                            ...editingEmp,
+                            salary: {
+                              ...editingEmp.salary!,
+                              upiId: e.target.value,
+                            },
+                          })
+                        }
+                        className="w-full px-2.5 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
                   </div>
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">

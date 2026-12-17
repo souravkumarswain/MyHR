@@ -72,7 +72,12 @@ export function downloadSalarySlipPdf(
   ];
   const rightPairs = [
     ['Pay Period', monthLabel],
-    ['Bank Account', `${sal.bankName} (•••• ${sal.accountLast4})`],
+    [
+      'Bank Account',
+      sal.bankName
+        ? `${sal.bankName}${sal.accountLast4 ? ` (•••• ${sal.accountLast4})` : ''}`
+        : 'Pending Bank Update',
+    ],
     [
       'PAN / UAN',
       `${employee.panNumber || sal.panMasked} / ${sal.uanNumber || '—'}`,
@@ -192,7 +197,15 @@ export function downloadSalarySlipPdf(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.text('NET PAYABLE SALARY', 58, netY + 24);
-  doc.text(`Credited to ${sal.bankName} (•••• ${sal.accountLast4})`, 58, netY + 42);
+  doc.text(
+    `Credited to ${
+      sal.bankName
+        ? `${sal.bankName}${sal.accountLast4 ? ` (•••• ${sal.accountLast4})` : ''}`
+        : 'Bank account pending'
+    }${sal.ifscCode ? ` · IFSC ${sal.ifscCode}` : ''}`,
+    58,
+    netY + 42
+  );
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');

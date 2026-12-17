@@ -18,6 +18,7 @@ import type {
   PublicEmployee,
 } from '../types';
 import { GeofenceWidget } from './GeofenceWidget';
+import { EmployeeAvatar } from './EmployeeAvatar';
 
 export type NavSection =
   | 'home'
@@ -231,11 +232,12 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
                   className="py-3 flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={member.avatarUrl}
-                      alt={member.fullName}
-                      referrerPolicy="no-referrer"
-                      className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0"
+                    <EmployeeAvatar
+                      avatarUrl={member.avatarUrl}
+                      gender={member.gender}
+                      name={member.fullName}
+                      className="w-9 h-9 rounded-full border border-slate-200 shrink-0"
+                      emojiTextClass="text-base"
                     />
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-900 truncate">

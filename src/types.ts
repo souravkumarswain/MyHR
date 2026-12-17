@@ -22,6 +22,8 @@ export type TodayPresenceStatus =
   | 'CHECKED_OUT'
   | 'NOT_IN_YET';
 
+export type Gender = 'MALE' | 'FEMALE' | 'OTHER' | 'PREFER_NOT_TO_SAY';
+
 export interface SalaryStructure {
   basic: number;
   hra: number;
@@ -37,7 +39,13 @@ export interface SalaryStructure {
   otherDeduction?: number;
   otherDeductionNote?: string;
   bankName: string;
+  accountHolderName?: string;
+  accountNumber?: string;
   accountLast4: string;
+  ifscCode?: string;
+  bankBranch?: string;
+  accountType?: 'SALARY' | 'SAVINGS' | 'CURRENT';
+  upiId?: string;
   panMasked: string;
   uanNumber: string;
   currency: string;
@@ -71,6 +79,7 @@ export interface PublicEmployee {
   officeBranch: string;
   joiningDate: string;
   avatarUrl: string;
+  gender?: Gender;
   workMode: WorkMode;
   isWfhExempt: boolean;
   shiftName: string;
@@ -86,6 +95,7 @@ export interface PrivateEmployee extends PublicEmployee {
   emergencyContactName: string;
   emergencyContactPhone: string;
   bloodGroup: string;
+  nationality?: string;
   address: string;
   panNumber?: string;
   aadhaarNumber?: string;
