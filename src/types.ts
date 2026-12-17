@@ -91,6 +91,7 @@ export interface PrivateEmployee extends PublicEmployee {
   aadhaarNumber?: string;
   salary?: SalaryStructure;
   leaveOverride?: LeaveAllocation | null;
+  editedSharedFields?: string[];
 }
 
 export interface OfficeSettings {

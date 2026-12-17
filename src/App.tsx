@@ -485,7 +485,13 @@ export default function App() {
           )}
 
           {activeNav === 'payroll' && (
-            <MyProfileAndPayroll user={user} settings={settings} />
+            <MyProfileAndPayroll
+              token={token}
+              user={user}
+              settings={settings}
+              branches={branches}
+              onRefresh={() => loadWorkspace(token)}
+            />
           )}
 
           {activeNav === 'recruitment' && (

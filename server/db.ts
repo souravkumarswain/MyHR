@@ -59,6 +59,7 @@ export interface StoredEmployee {
   status: 'ACTIVE' | 'INACTIVE';
   salary: SalaryStructure;
   leaveOverride?: LeaveAllocation | null;
+  editedSharedFields?: string[];
 }
 
 export interface DatabaseState {
@@ -1387,6 +1388,7 @@ export function toPrivateEmployee(
     ...(includeSalary && emp.aadhaarNumber ? { aadhaarNumber: emp.aadhaarNumber } : {}),
     ...(includeSalary ? { salary: emp.salary } : {}),
     ...(includeSalary ? { leaveOverride: emp.leaveOverride ?? null } : {}),
+    ...(includeSalary ? { editedSharedFields: emp.editedSharedFields ?? [] } : {}),
   };
 }
 

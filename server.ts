@@ -500,6 +500,97 @@ async function startServer() {
     });
   });
 
+  // Update "Details Shared With Company" (Official email, joining phone, PAN, Aadhaar & UAN are strictly immutable)
+  app.put('/api/me/shared-details', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const currentUser = req.currentUser!;
+    const idx = db.employees.findIndex((e) => e.id === currentUser.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Employee record not found.' });
+      return;
+    }
+
+    const existing = db.employees[idx];
+    const body = req.body as {
+      personalEmail?: unknown;
+      officeBranch?: unknown;
+      address?: unknown;
+      bloodGroup?: unknown;
+      emergencyContactName?: unknown;
+      emergencyContactPhone?: unknown;
+      editedFields?: unknown;
+    };
+
+    if (
+      typeof body.personalEmail === 'string' &&
+      body.personalEmail.trim() &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.personalEmail.trim())
+    ) {
+      res.status(400).json({ error: 'Please enter a valid personal email address.' });
+      return;
+    }
+
+    const allowedKeys = new Set([
+      'personalEmail',
+      'officeBranch',
+      'address',
+      'bloodGroup',
+      'emergencyContactName',
+      'emergencyContactPhone',
+    ]);
+    const tracked = new Set(existing.editedSharedFields || []);
+    if (Array.isArray(body.editedFields)) {
+      for (const k of body.editedFields) {
+        if (typeof k === 'string' && allowedKeys.has(k)) {
+          tracked.add(k);
+        }
+      }
+    } else {
+      for (const k of allowedKeys) {
+        tracked.add(k);
+      }
+    }
+
+    const updated: StoredEmployee = {
+      ...existing,
+      // Strictly locked fields: email, phone, panNumber, aadhaarNumber, salary.uanNumber
+      email: existing.email,
+      phone: existing.phone,
+      panNumber: existing.panNumber,
+      aadhaarNumber: existing.aadhaarNumber,
+      salary: existing.salary,
+      personalEmail:
+        typeof body.personalEmail === 'string'
+          ? body.personalEmail.trim().slice(0, 120)
+          : existing.personalEmail,
+      officeBranch:
+        typeof body.officeBranch === 'string' && body.officeBranch.trim()
+          ? body.officeBranch.trim().slice(0, 100)
+          : existing.officeBranch,
+      address:
+        typeof body.address === 'string'
+          ? body.address.trim().slice(0, 200)
+          : existing.address,
+      bloodGroup:
+        typeof body.bloodGroup === 'string'
+          ? body.bloodGroup.trim().slice(0, 10)
+          : existing.bloodGroup,
+      emergencyContactName:
+        typeof body.emergencyContactName === 'string'
+          ? body.emergencyContactName.trim().slice(0, 80)
+          : existing.emergencyContactName,
+      emergencyContactPhone:
+        typeof body.emergencyContactPhone === 'string'
+          ? body.emergencyContactPhone.trim().slice(0, 30)
+          : existing.emergencyContactPhone,
+      editedSharedFields: Array.from(tracked),
+    };
+
+    db.employees[idx] = updated;
+    saveDb(db);
+    res.json({ employee: toPrivateEmployee(db, updated, true) });
+  });
+
   // Dashboard snapshot
   app.get('/api/dashboard', requireAuth, (req: AuthedRequest, res) => {
     const db = req.company!;
@@ -1119,12 +1210,30 @@ async function startServer() {
       passwordVault: encryptPasswordVault(body.password.trim()),
       fullName: body.fullName.trim().slice(0, 80),
       email: body.email.trim().slice(0, 120),
-      personalEmail: (body.personalEmail || body.email).trim().slice(0, 120),
-      phone: (body.phone || '+91 98000 00000').trim().slice(0, 30),
-      emergencyContactName: (body.emergencyContactName || 'HR Emergency Desk').trim().slice(0, 80),
-      emergencyContactPhone: (body.emergencyContactPhone || '+91 98000 00001').trim().slice(0, 30),
-      bloodGroup: (body.bloodGroup || 'O+').trim().slice(0, 10),
-      address: (body.address || db.settings.address).trim().slice(0, 200),
+      personalEmail:
+        typeof body.personalEmail === 'string'
+          ? body.personalEmail.trim().slice(0, 120)
+          : '',
+      phone:
+        typeof body.phone === 'string' && body.phone.trim()
+          ? body.phone.trim().slice(0, 30)
+          : 'Not provided at joining',
+      emergencyContactName:
+        typeof body.emergencyContactName === 'string'
+          ? body.emergencyContactName.trim().slice(0, 80)
+          : '',
+      emergencyContactPhone:
+        typeof body.emergencyContactPhone === 'string'
+          ? body.emergencyContactPhone.trim().slice(0, 30)
+          : '',
+      bloodGroup:
+        typeof body.bloodGroup === 'string'
+          ? body.bloodGroup.trim().slice(0, 10)
+          : '',
+      address:
+        typeof body.address === 'string'
+          ? body.address.trim().slice(0, 200)
+          : '',
       panNumber: rawPan,
       aadhaarNumber: rawAadhaar,
       department: body.department.trim(),
@@ -1166,6 +1275,7 @@ async function startServer() {
         uanNumber: rawUan || 'Not Assigned',
         currency: body.salary?.currency || 'INR',
       },
+      editedSharedFields: [],
     };
 
     db.employees.push(newEmployee);
