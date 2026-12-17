@@ -41,6 +41,8 @@ export interface StoredEmployee {
   emergencyContactPhone: string;
   bloodGroup: string;
   address: string;
+  panNumber?: string;
+  aadhaarNumber?: string;
   department: string;
   level?: string;
   designation: string;
@@ -1381,6 +1383,8 @@ export function toPrivateEmployee(
     emergencyContactPhone: emp.emergencyContactPhone,
     bloodGroup: emp.bloodGroup,
     address: emp.address,
+    ...(includeSalary && emp.panNumber ? { panNumber: emp.panNumber } : {}),
+    ...(includeSalary && emp.aadhaarNumber ? { aadhaarNumber: emp.aadhaarNumber } : {}),
     ...(includeSalary ? { salary: emp.salary } : {}),
     ...(includeSalary ? { leaveOverride: emp.leaveOverride ?? null } : {}),
   };

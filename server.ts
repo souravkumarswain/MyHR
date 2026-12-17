@@ -1072,6 +1072,24 @@ async function startServer() {
       return;
     }
 
+    const rawPan = typeof body.panNumber === 'string' ? body.panNumber.trim().toUpperCase() : '';
+    const rawAadhaar =
+      typeof body.aadhaarNumber === 'string'
+        ? body.aadhaarNumber.replace(/[\s-]/g, '').trim()
+        : '';
+    if (!rawPan || !/^[A-Z0-9]{5,15}$/.test(rawPan)) {
+      res.status(400).json({
+        error: 'Valid PAN Number is mandatory (e.g. ABCDE1234F).',
+      });
+      return;
+    }
+    if (!rawAadhaar || !/^\d{12}$/.test(rawAadhaar)) {
+      res.status(400).json({
+        error: 'Valid 12-digit Aadhaar Number is mandatory.',
+      });
+      return;
+    }
+
     const code = body.employeeCode.trim().toUpperCase();
     if (db.employees.some((e) => e.employeeCode.toUpperCase() === code)) {
       res.status(409).json({ error: `Employee ID ${code} already exists.` });
@@ -1080,6 +1098,19 @@ async function startServer() {
 
     const avatarUrl =
       body.avatarUrl || AVATAR_POOL[db.employees.length % AVATAR_POOL.length];
+
+    const panMasked =
+      rawPan.length >= 6
+        ? `${rawPan.slice(0, 5)}****${rawPan.slice(-1)}`
+        : rawPan;
+    const rawUan =
+      typeof body.salary?.uanNumber === 'string'
+        ? body.salary.uanNumber.trim().slice(0, 20)
+        : '';
+    const nonNeg = (val: unknown, fallback = 0) => {
+      const n = Number(val ?? fallback);
+      return Number.isFinite(n) && n >= 0 ? Math.round(n) : fallback;
+    };
 
     const newEmployee: StoredEmployee = {
       id: `emp_${Date.now()}`,
@@ -1094,6 +1125,8 @@ async function startServer() {
       emergencyContactPhone: (body.emergencyContactPhone || '+91 98000 00001').trim().slice(0, 30),
       bloodGroup: (body.bloodGroup || 'O+').trim().slice(0, 10),
       address: (body.address || db.settings.address).trim().slice(0, 200),
+      panNumber: rawPan,
+      aadhaarNumber: rawAadhaar,
       department: body.department.trim(),
       ...(typeof body.level === 'string' && body.level.trim()
         ? { level: body.level.trim().slice(0, 40) }
@@ -1111,17 +1144,26 @@ async function startServer() {
       shiftEndTime: body.shiftEndTime || db.settings.shiftEndTime,
       status: 'ACTIVE',
       salary: {
-        basic: Number(body.salary?.basic ?? 50000),
-        hra: Number(body.salary?.hra ?? 20000),
-        specialAllowance: Number(body.salary?.specialAllowance ?? 15000),
-        conveyance: Number(body.salary?.conveyance ?? 2500),
-        pfDeduction: Number(body.salary?.pfDeduction ?? 6000),
-        professionalTax: Number(body.salary?.professionalTax ?? 200),
-        tds: Number(body.salary?.tds ?? 5000),
+        basic: nonNeg(body.salary?.basic, 50000),
+        hra: nonNeg(body.salary?.hra, 20000),
+        medicalAllowance: nonNeg(body.salary?.medicalAllowance, 0),
+        conveyance: nonNeg(body.salary?.conveyance, 2500),
+        specialAllowance: nonNeg(body.salary?.specialAllowance, 15000),
+        overtimeAllowance: nonNeg(body.salary?.overtimeAllowance, 0),
+        internetAllowance: nonNeg(body.salary?.internetAllowance, 0),
+        pfDeduction: nonNeg(body.salary?.pfDeduction, 6000),
+        professionalTax: nonNeg(body.salary?.professionalTax, 200),
+        tds: nonNeg(body.salary?.tds, 5000),
+        medicalInsuranceDeduction: nonNeg(body.salary?.medicalInsuranceDeduction, 0),
+        otherDeduction: nonNeg(body.salary?.otherDeduction, 0),
+        otherDeductionNote:
+          typeof body.salary?.otherDeductionNote === 'string'
+            ? body.salary.otherDeductionNote.trim().slice(0, 80)
+            : '',
         bankName: body.salary?.bankName || 'HDFC Corporate Bank',
         accountLast4: body.salary?.accountLast4 || '4401',
-        panMasked: body.salary?.panMasked || 'ABCDE****F',
-        uanNumber: body.salary?.uanNumber || '100948279900',
+        panMasked,
+        uanNumber: rawUan || 'Not Assigned',
         currency: body.salary?.currency || 'INR',
       },
     };
@@ -1181,6 +1223,14 @@ async function startServer() {
           typeof body.address === 'string'
             ? body.address.trim().slice(0, 200)
             : existing.address,
+        panNumber:
+          typeof body.panNumber === 'string' && body.panNumber.trim()
+            ? body.panNumber.trim().toUpperCase().slice(0, 15)
+            : existing.panNumber,
+        aadhaarNumber:
+          typeof body.aadhaarNumber === 'string' && body.aadhaarNumber.trim()
+            ? body.aadhaarNumber.replace(/[\s-]/g, '').trim().slice(0, 16)
+            : existing.aadhaarNumber,
         department:
           typeof body.department === 'string' && body.department.trim()
             ? body.department.trim()
@@ -1236,10 +1286,19 @@ async function startServer() {
               ...existing.salary,
               basic: Number(body.salary.basic ?? existing.salary.basic),
               hra: Number(body.salary.hra ?? existing.salary.hra),
+              medicalAllowance: Number(
+                body.salary.medicalAllowance ?? existing.salary.medicalAllowance ?? 0
+              ),
+              conveyance: Number(body.salary.conveyance ?? existing.salary.conveyance),
               specialAllowance: Number(
                 body.salary.specialAllowance ?? existing.salary.specialAllowance
               ),
-              conveyance: Number(body.salary.conveyance ?? existing.salary.conveyance),
+              overtimeAllowance: Number(
+                body.salary.overtimeAllowance ?? existing.salary.overtimeAllowance ?? 0
+              ),
+              internetAllowance: Number(
+                body.salary.internetAllowance ?? existing.salary.internetAllowance ?? 0
+              ),
               pfDeduction: Number(
                 body.salary.pfDeduction ?? existing.salary.pfDeduction
               ),
@@ -1247,10 +1306,31 @@ async function startServer() {
                 body.salary.professionalTax ?? existing.salary.professionalTax
               ),
               tds: Number(body.salary.tds ?? existing.salary.tds),
+              medicalInsuranceDeduction: Number(
+                body.salary.medicalInsuranceDeduction ??
+                  existing.salary.medicalInsuranceDeduction ??
+                  0
+              ),
+              otherDeduction: Number(
+                body.salary.otherDeduction ?? existing.salary.otherDeduction ?? 0
+              ),
+              otherDeductionNote:
+                typeof body.salary.otherDeductionNote === 'string'
+                  ? body.salary.otherDeductionNote.trim().slice(0, 80)
+                  : existing.salary.otherDeductionNote ?? '',
               bankName: body.salary.bankName || existing.salary.bankName,
               accountLast4: body.salary.accountLast4 || existing.salary.accountLast4,
-              panMasked: body.salary.panMasked || existing.salary.panMasked,
-              uanNumber: body.salary.uanNumber || existing.salary.uanNumber,
+              panMasked:
+                typeof body.panNumber === 'string' && body.panNumber.trim().length >= 6
+                  ? `${body.panNumber.trim().toUpperCase().slice(0, 5)}****${body.panNumber
+                      .trim()
+                      .toUpperCase()
+                      .slice(-1)}`
+                  : body.salary.panMasked || existing.salary.panMasked,
+              uanNumber:
+                typeof body.salary.uanNumber === 'string'
+                  ? body.salary.uanNumber.trim().slice(0, 20)
+                  : existing.salary.uanNumber,
               currency: body.salary.currency || existing.salary.currency,
             }
           : existing.salary,

@@ -29,10 +29,20 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
 
   const sal = user.salary;
   const gross = sal
-    ? sal.basic + sal.hra + sal.specialAllowance + sal.conveyance
+    ? sal.basic +
+      sal.hra +
+      sal.conveyance +
+      sal.specialAllowance +
+      (sal.medicalAllowance ?? 0) +
+      (sal.overtimeAllowance ?? 0) +
+      (sal.internetAllowance ?? 0)
     : 0;
   const deductions = sal
-    ? sal.pfDeduction + sal.professionalTax + sal.tds
+    ? sal.pfDeduction +
+      sal.professionalTax +
+      sal.tds +
+      (sal.medicalInsuranceDeduction ?? 0) +
+      (sal.otherDeduction ?? 0)
     : 0;
   const netPay = gross - deductions;
 
@@ -64,7 +74,7 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
             className="w-16 h-16 rounded-full object-cover border border-slate-200 shrink-0"
           />
           <div>
-            <p className="text-xs font-mono text-blue-600 font-semibold">
+            <p className="text-xs font-mono text-teal-600 font-semibold">
               {user.employeeCode} · {user.role}
             </p>
             <h2 className="font-display text-xl font-bold text-slate-900 mt-0.5">
@@ -102,7 +112,7 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
         {/* Shared Personal & Emergency Information */}
         <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
           <h3 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
-            <User className="w-4 h-4 text-blue-600" />
+            <User className="w-4 h-4 text-teal-600" />
             Details Shared With Company
           </h3>
 
@@ -143,18 +153,38 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
             </div>
             <div className="pt-3 border-t border-slate-100 grid grid-cols-2 gap-3">
               <div>
+                <p className="text-slate-400">PAN Number</p>
+                <p className="font-mono font-semibold text-slate-900 mt-0.5">
+                  {user.panNumber || sal?.panMasked || 'Not on file'}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-400">Aadhaar Number</p>
+                <p className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                  {user.aadhaarNumber
+                    ? `•••• •••• ${user.aadhaarNumber.slice(-4)}`
+                    : 'Not on file'}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-400">UAN Number</p>
+                <p className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                  {sal?.uanNumber || 'Not assigned'}
+                </p>
+              </div>
+              <div>
                 <p className="text-slate-400">Blood Group</p>
                 <p className="font-semibold text-slate-900 mt-0.5">
                   {user.bloodGroup}
                 </p>
               </div>
-              <div>
+              <div className="col-span-2">
                 <p className="text-slate-400">Emergency Contact</p>
                 <p className="font-semibold text-slate-900 mt-0.5">
-                  {user.emergencyContactName}
-                </p>
-                <p className="text-slate-500 tabular-nums">
-                  {user.emergencyContactPhone}
+                  {user.emergencyContactName}{' '}
+                  <span className="font-normal text-slate-500 tabular-nums">
+                    ({user.emergencyContactPhone})
+                  </span>
                 </p>
               </div>
             </div>
@@ -166,7 +196,7 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200">
             <div>
               <h3 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-blue-600" />
+                <CreditCard className="w-4 h-4 text-teal-600" />
                 Monthly Salary Details & Payslip
               </h3>
               <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
@@ -186,7 +216,7 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
                 <button
                   type="button"
                   onClick={() => downloadSalarySlipPdf(user, settings, slipMonth)}
-                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
                   Download Salary Slip
@@ -210,7 +240,10 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
                     {sal.bankName} · Acct •••• {sal.accountLast4}
                   </p>
                   <p className="font-mono text-slate-400">
-                    PAN {sal.panMasked} · UAN {sal.uanNumber}
+                    PAN {user.panNumber || sal.panMasked} · UAN {sal.uanNumber || '—'}
+                    {user.aadhaarNumber
+                      ? ` · Aadhaar •••• ${user.aadhaarNumber.slice(-4)}`
+                      : ''}
                   </p>
                 </div>
               </div>
@@ -222,19 +255,24 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
                     Earnings
                   </h4>
                   <div className="space-y-2.5 text-xs">
-                    {[
-                      ['Basic Salary', sal.basic],
-                      ['House Rent Allowance (HRA)', sal.hra],
-                      ['Special Allowance', sal.specialAllowance],
-                      ['Conveyance Allowance', sal.conveyance],
-                    ].map(([label, val]) => (
+                    {(
+                      [
+                        ['Basic Salary', sal.basic],
+                        ['House Rent Allowance (HRA)', sal.hra],
+                        ['Medical Allowance', sal.medicalAllowance ?? 0],
+                        ['Conveyance Allowance', sal.conveyance],
+                        ['Special Allowance', sal.specialAllowance],
+                        ['Overtime (OT) Allowance', sal.overtimeAllowance ?? 0],
+                        ['Internet Allowance', sal.internetAllowance ?? 0],
+                      ] as [string, number][]
+                    ).map(([label, val]) => (
                       <div
-                        key={String(label)}
+                        key={label}
                         className="flex items-center justify-between py-1.5 border-b border-slate-100"
                       >
                         <span className="text-slate-600">{label}</span>
                         <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                          {formatCurrency(Number(val), sal.currency)}
+                          {formatCurrency(val, sal.currency)}
                         </span>
                       </div>
                     ))}
@@ -252,18 +290,27 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
                     Deductions
                   </h4>
                   <div className="space-y-2.5 text-xs">
-                    {[
-                      ['Provident Fund (PF)', sal.pfDeduction],
-                      ['Professional Tax', sal.professionalTax],
-                      ['Income Tax (TDS)', sal.tds],
-                    ].map(([label, val]) => (
+                    {(
+                      [
+                        ['Provident Fund (PF)', sal.pfDeduction],
+                        ['Professional Tax', sal.professionalTax],
+                        ['Income Tax (TDS)', sal.tds],
+                        ['Medical Insurance', sal.medicalInsuranceDeduction ?? 0],
+                        [
+                          sal.otherDeductionNote
+                            ? `Other (${sal.otherDeductionNote})`
+                            : 'Other Deductions',
+                          sal.otherDeduction ?? 0,
+                        ],
+                      ] as [string, number][]
+                    ).map(([label, val]) => (
                       <div
-                        key={String(label)}
+                        key={label}
                         className="flex items-center justify-between py-1.5 border-b border-slate-100"
                       >
                         <span className="text-slate-600">{label}</span>
                         <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                          {formatCurrency(Number(val), sal.currency)}
+                          {formatCurrency(val, sal.currency)}
                         </span>
                       </div>
                     ))}

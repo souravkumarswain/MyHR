@@ -71,14 +71,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [lateCutoff, setLateCutoff] = useState(settings.lateCutoffTime);
   const [shiftEnd, setShiftEnd] = useState(settings.shiftEndTime);
 
-  // Add Employee Modal
+  // Add Employee Modal (2-step: Form -> Salary Overview)
   const [showAddModal, setShowAddModal] = useState(false);
+  const [addModalStep, setAddModalStep] = useState<'form' | 'overview'>('form');
+  const [addModalError, setAddModalError] = useState('');
+  const [savingNewEmp, setSavingNewEmp] = useState(false);
   const [showNewEmpPwd, setShowNewEmpPwd] = useState(false);
   const [newEmp, setNewEmp] = useState({
     employeeCode: '',
     fullName: '',
     email: '',
     phone: '+91 98000 12345',
+    panNumber: '',
+    aadhaarNumber: '',
+    uanNumber: '',
     department: departments[0]?.name || 'Engineering',
     level: '',
     designation: '',
@@ -88,10 +94,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     password: '',
     basic: 55000,
     hra: 22000,
-    specialAllowance: 18000,
+    medicalAllowance: 1500,
     conveyance: 2500,
+    specialAllowance: 18000,
+    overtimeAllowance: 0,
+    internetAllowance: 1000,
     pfDeduction: 6600,
+    professionalTax: 200,
     tds: 5500,
+    medicalInsuranceDeduction: 1200,
+    otherDeduction: 0,
+    otherDeductionNote: '',
   });
 
   // Edit Employee Profile Modal (Admin-only)
@@ -204,9 +217,44 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     }
   };
 
-  const handleCreateEmployee = async (e: React.FormEvent) => {
+  const newEmpGross =
+    Number(newEmp.basic || 0) +
+    Number(newEmp.hra || 0) +
+    Number(newEmp.medicalAllowance || 0) +
+    Number(newEmp.conveyance || 0) +
+    Number(newEmp.specialAllowance || 0) +
+    Number(newEmp.overtimeAllowance || 0) +
+    Number(newEmp.internetAllowance || 0);
+
+  const newEmpDeductions =
+    Number(newEmp.pfDeduction || 0) +
+    Number(newEmp.professionalTax || 0) +
+    Number(newEmp.tds || 0) +
+    Number(newEmp.medicalInsuranceDeduction || 0) +
+    Number(newEmp.otherDeduction || 0);
+
+  const newEmpNet = newEmpGross - newEmpDeductions;
+
+  const handleReviewNewEmployee = (e: React.FormEvent) => {
     e.preventDefault();
+    setAddModalError('');
+    const cleanPan = newEmp.panNumber.trim().toUpperCase();
+    const cleanAadhaar = newEmp.aadhaarNumber.replace(/[\s-]/g, '').trim();
+    if (!cleanPan || !/^[A-Z0-9]{5,15}$/.test(cleanPan)) {
+      setAddModalError('Valid PAN Number is mandatory (e.g. ABCDE1234F).');
+      return;
+    }
+    if (!cleanAadhaar || !/^\d{12}$/.test(cleanAadhaar)) {
+      setAddModalError('Valid 12-digit Aadhaar Number is mandatory.');
+      return;
+    }
+    setAddModalStep('overview');
+  };
+
+  const handleCreateEmployee = async () => {
     setFeedback(null);
+    setAddModalError('');
+    setSavingNewEmp(true);
     try {
       await apiFetch('/api/admin/employees', token, {
         method: 'POST',
@@ -215,6 +263,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           fullName: newEmp.fullName,
           email: newEmp.email,
           phone: newEmp.phone,
+          panNumber: newEmp.panNumber.trim().toUpperCase(),
+          aadhaarNumber: newEmp.aadhaarNumber.replace(/[\s-]/g, '').trim(),
           department: newEmp.department,
           ...(newEmp.level.trim() ? { level: newEmp.level.trim() } : {}),
           designation: newEmp.designation,
@@ -223,34 +273,49 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           isWfhExempt: newEmp.isWfhExempt,
           password: newEmp.password,
           salary: {
-            basic: Number(newEmp.basic),
-            hra: Number(newEmp.hra),
-            specialAllowance: Number(newEmp.specialAllowance),
-            conveyance: Number(newEmp.conveyance),
-            pfDeduction: Number(newEmp.pfDeduction),
-            professionalTax: 200,
-            tds: Number(newEmp.tds),
+            basic: Number(newEmp.basic) || 0,
+            hra: Number(newEmp.hra) || 0,
+            medicalAllowance: Number(newEmp.medicalAllowance) || 0,
+            conveyance: Number(newEmp.conveyance) || 0,
+            specialAllowance: Number(newEmp.specialAllowance) || 0,
+            overtimeAllowance: Number(newEmp.overtimeAllowance) || 0,
+            internetAllowance: Number(newEmp.internetAllowance) || 0,
+            pfDeduction: Number(newEmp.pfDeduction) || 0,
+            professionalTax: Number(newEmp.professionalTax) || 0,
+            tds: Number(newEmp.tds) || 0,
+            medicalInsuranceDeduction: Number(newEmp.medicalInsuranceDeduction) || 0,
+            otherDeduction: Number(newEmp.otherDeduction) || 0,
+            otherDeductionNote: newEmp.otherDeductionNote.trim(),
+            uanNumber: newEmp.uanNumber.trim(),
           },
         }),
       });
       setShowAddModal(false);
+      setAddModalStep('form');
       setShowNewEmpPwd(false);
       setNewEmp({
         ...newEmp,
         employeeCode: '',
         fullName: '',
         email: '',
+        panNumber: '',
+        aadhaarNumber: '',
+        uanNumber: '',
         level: '',
         designation: '',
         password: '',
+        overtimeAllowance: 0,
+        otherDeduction: 0,
+        otherDeductionNote: '',
       });
       setFeedback({ type: 'ok', text: 'New employee onboarded to MyHR.' });
       onRefresh();
     } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Could not add employee.',
-      });
+      const msg = err instanceof Error ? err.message : 'Could not add employee.';
+      setAddModalError(msg);
+      setFeedback({ type: 'err', text: msg });
+    } finally {
+      setSavingNewEmp(false);
     }
   };
 
@@ -685,7 +750,10 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => setShowAddModal(true)}
+          onClick={() => {
+            setAddModalStep('form');
+            setShowAddModal(true);
+          }}
           className="px-4 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <UserPlus className="w-4 h-4" />
@@ -1600,236 +1668,707 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         </div>
       </div>
 
-      {/* Add Employee Modal */}
+      {/* Add Employee Modal (Structured Form + Salary Overview Step) */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4 overflow-y-auto">
-          <form
-            onSubmit={handleCreateEmployee}
-            className="bg-white border border-slate-200 rounded-xl max-w-xl w-full p-6 space-y-4 my-8"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-slate-900">
-                Add New Employee
-              </h3>
+          <div className="bg-white border border-slate-200 rounded-xl max-w-3xl w-full p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+              <div>
+                <p className="text-[11px] font-mono font-semibold text-teal-600 uppercase tracking-wider">
+                  {addModalStep === 'form'
+                    ? 'Step 1 of 2 · Details, Statutory IDs & Salary Structure'
+                    : 'Step 2 of 2 · Salary Structure Overview'}
+                </p>
+                <h3 className="font-display text-lg font-bold text-slate-900 mt-0.5">
+                  {addModalStep === 'form'
+                    ? 'Add New Employee'
+                    : `Review Salary & Profile · ${newEmp.fullName}`}
+                </h3>
+              </div>
               <button
                 type="button"
-                onClick={() => setShowAddModal(false)}
+                onClick={() => {
+                  setShowAddModal(false);
+                  setAddModalStep('form');
+                  setAddModalError('');
+                }}
                 className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Employee ID
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="EMP-1005"
-                  value={newEmp.employeeCode}
-                  onChange={(e) =>
-                    setNewEmp({ ...newEmp, employeeCode: e.target.value })
-                  }
-                  className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
-                />
+            {addModalError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+                {addModalError}
               </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Initial Password
-                </label>
-                <div className="relative">
+            )}
+
+            {addModalStep === 'form' ? (
+              <form onSubmit={handleReviewNewEmployee} className="space-y-5">
+                {/* Identity & Role */}
+                <div className="space-y-3">
+                  <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                    Identity & Statutory Details
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Employee ID <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="EMP-1005"
+                        value={newEmp.employeeCode}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, employeeCode: e.target.value })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Initial Password <span className="text-red-600">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showNewEmpPwd ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          placeholder="Min 6 characters"
+                          value={newEmp.password}
+                          onChange={(e) =>
+                            setNewEmp({ ...newEmp, password: e.target.value })
+                          }
+                          className="w-full px-3 py-2 pr-9 border border-slate-300 rounded-lg"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowNewEmpPwd((v) => !v)}
+                          aria-label={showNewEmpPwd ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          {showNewEmpPwd ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Full Name <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newEmp.fullName}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, fullName: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Work Email <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={newEmp.email}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, email: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Phone
+                      </label>
+                      <input
+                        type="text"
+                        value={newEmp.phone}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, phone: e.target.value })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Designation <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newEmp.designation}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, designation: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        PAN Number <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="ABCDE1234F"
+                        value={newEmp.panNumber}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            panNumber: e.target.value.toUpperCase(),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono uppercase border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Aadhaar Number <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="12-digit Aadhaar (e.g. 123456789012)"
+                        value={newEmp.aadhaarNumber}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, aadhaarNumber: e.target.value })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        UAN Number
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="100948271102"
+                        value={newEmp.uanNumber}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, uanNumber: e.target.value })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Department
+                      </label>
+                      <select
+                        value={newEmp.department}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, department: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                      >
+                        {departments.map((d) => (
+                          <option key={d.id} value={d.name}>
+                            {d.name} ({d.level})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Level Override{' '}
+                        <span className="text-slate-400">(Optional)</span>
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Inherits from Dept"
+                        value={newEmp.level}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, level: e.target.value })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block font-medium text-slate-700 mb-1">
+                          Role
+                        </label>
+                        <select
+                          value={newEmp.role}
+                          onChange={(e) =>
+                            setNewEmp({ ...newEmp, role: e.target.value as Role })
+                          }
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value="EMPLOYEE">EMPLOYEE</option>
+                          <option value="HR">HR</option>
+                          <option value="ADMIN">ADMIN</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-medium text-slate-700 mb-1">
+                          Work Mode
+                        </label>
+                        <select
+                          value={newEmp.workMode}
+                          onChange={(e) =>
+                            setNewEmp({
+                              ...newEmp,
+                              workMode: e.target.value as WorkMode,
+                              isWfhExempt: e.target.value === 'WFH',
+                            })
+                          }
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value="ONSITE">ONSITE</option>
+                          <option value="HYBRID">HYBRID</option>
+                          <option value="WFH">WFH</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Salary Structure: Earnings */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
+                      Monthly Salary Earnings (INR)
+                    </h4>
+                    <span className="font-mono text-xs font-bold text-teal-700 tabular-nums">
+                      Gross: {formatCurrency(newEmpGross, 'INR')}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Basic Salary
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.basic}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, basic: Number(e.target.value) })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        HRA
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.hra}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, hra: Number(e.target.value) })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Medical Allowance
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.medicalAllowance}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            medicalAllowance: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Conveyance Allowance
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.conveyance}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            conveyance: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Special Allowance
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.specialAllowance}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            specialAllowance: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        OT Allowance
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.overtimeAllowance}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            overtimeAllowance: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Internet Allowance
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.internetAllowance}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            internetAllowance: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Salary Structure: Deductions */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
+                      Monthly Deductions (INR)
+                    </h4>
+                    <span className="font-mono text-xs font-bold text-red-700 tabular-nums">
+                      Total Deductions: {formatCurrency(newEmpDeductions, 'INR')}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        PF Deduction
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.pfDeduction}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            pfDeduction: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Professional Tax
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.professionalTax}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            professionalTax: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Income Tax (TDS)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.tds}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, tds: Number(e.target.value) })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Medical Insurance
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.medicalInsuranceDeduction}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            medicalInsuranceDeduction: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Other Deduction
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newEmp.otherDeduction}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            otherDeduction: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Other Deduction Note
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Canteen / Loan"
+                        value={newEmp.otherDeductionNote}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            otherDeductionNote: e.target.value,
+                          })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-700">
                   <input
-                    type={showNewEmpPwd ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    placeholder="Min 6 characters"
-                    value={newEmp.password}
+                    type="checkbox"
+                    checked={newEmp.isWfhExempt}
                     onChange={(e) =>
-                      setNewEmp({ ...newEmp, password: e.target.value })
+                      setNewEmp({ ...newEmp, isWfhExempt: e.target.checked })
                     }
-                    className="w-full px-3 py-2 pr-9 border border-slate-300 rounded-lg"
+                    className="rounded border-slate-300 accent-teal-600"
                   />
+                  Disable office premises geofence check for this employee (Permanent WFH)
+                </label>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-200">
+                  <p className="text-xs text-slate-600 font-mono tabular-nums">
+                    Net Take-Home:{' '}
+                    <span className="font-bold text-slate-900">
+                      {formatCurrency(newEmpNet, 'INR')}
+                    </span>{' '}
+                    / month
+                  </p>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddModal(false);
+                        setAddModalStep('form');
+                        setAddModalError('');
+                      }}
+                      className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Review Salary Overview →
+                    </button>
+                  </div>
+                </div>
+              </form>
+            ) : (
+              /* Step 2: Admin Salary Structure & Employee Overview Before Saving */
+              <div className="space-y-5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                  <div>
+                    <p className="text-slate-400">Employee</p>
+                    <p className="font-semibold text-slate-900 mt-0.5">
+                      {newEmp.fullName}
+                    </p>
+                    <p className="font-mono text-[11px] text-slate-500">
+                      {newEmp.employeeCode.toUpperCase()} · {newEmp.role}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">Department & Role</p>
+                    <p className="font-semibold text-slate-900 mt-0.5">
+                      {newEmp.designation}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {newEmp.department} ({newEmp.workMode})
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">PAN & Aadhaar</p>
+                    <p className="font-mono font-semibold text-slate-900 mt-0.5">
+                      PAN: {newEmp.panNumber.trim().toUpperCase()}
+                    </p>
+                    <p className="font-mono text-[11px] text-slate-600 tabular-nums">
+                      Aadhaar: {newEmp.aadhaarNumber.replace(/[\s-]/g, '').trim()}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">UAN Number</p>
+                    <p className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                      {newEmp.uanNumber.trim() || 'Not Assigned'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {newEmp.email}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-2">
+                    <h4 className="font-semibold text-slate-700 uppercase tracking-wider text-[11px] pb-2 border-b border-slate-100">
+                      Earnings Breakdown
+                    </h4>
+                    {[
+                      ['Basic Salary', newEmp.basic],
+                      ['House Rent Allowance (HRA)', newEmp.hra],
+                      ['Medical Allowance', newEmp.medicalAllowance],
+                      ['Conveyance Allowance', newEmp.conveyance],
+                      ['Special Allowance', newEmp.specialAllowance],
+                      ['OT (Overtime) Allowance', newEmp.overtimeAllowance],
+                      ['Internet Allowance', newEmp.internetAllowance],
+                    ].map(([label, val]) => (
+                      <div
+                        key={String(label)}
+                        className="flex items-center justify-between py-1 border-b border-slate-50"
+                      >
+                        <span className="text-slate-600">{label}</span>
+                        <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                          {formatCurrency(Number(val) || 0, 'INR')}
+                        </span>
+                      </div>
+                    ))}
+                    <div className="flex items-center justify-between pt-2 font-bold text-teal-700">
+                      <span>Gross Monthly Earnings</span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(newEmpGross, 'INR')}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-2">
+                    <h4 className="font-semibold text-slate-700 uppercase tracking-wider text-[11px] pb-2 border-b border-slate-100">
+                      Deductions Breakdown
+                    </h4>
+                    {[
+                      ['Provident Fund (PF)', newEmp.pfDeduction],
+                      ['Professional Tax', newEmp.professionalTax],
+                      ['Income Tax (TDS)', newEmp.tds],
+                      ['Medical Insurance Deduction', newEmp.medicalInsuranceDeduction],
+                      [
+                        newEmp.otherDeductionNote.trim()
+                          ? `Other (${newEmp.otherDeductionNote.trim()})`
+                          : 'Other Deductions',
+                        newEmp.otherDeduction,
+                      ],
+                    ].map(([label, val]) => (
+                      <div
+                        key={String(label)}
+                        className="flex items-center justify-between py-1 border-b border-slate-50"
+                      >
+                        <span className="text-slate-600">{label}</span>
+                        <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                          {formatCurrency(Number(val) || 0, 'INR')}
+                        </span>
+                      </div>
+                    ))}
+                    <div className="flex items-center justify-between pt-2 font-bold text-red-700">
+                      <span>Total Monthly Deductions</span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(newEmpDeductions, 'INR')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#081116] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-slate-400">
+                      Net Monthly Take-Home Pay
+                    </p>
+                    <p className="font-display text-2xl font-bold text-teal-400 tabular-nums mt-0.5">
+                      {formatCurrency(newEmpNet, 'INR')}
+                    </p>
+                  </div>
+                  <div className="text-xs sm:text-right text-slate-300 tabular-nums">
+                    <p>
+                      Annual Gross CTC:{' '}
+                      <span className="font-mono font-semibold text-white">
+                        {formatCurrency(newEmpGross * 12, 'INR')}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Annual Net:{' '}
+                      <span className="font-mono">
+                        {formatCurrency(newEmpNet * 12, 'INR')}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex justify-between gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => setShowNewEmpPwd((v) => !v)}
-                    aria-label={showNewEmpPwd ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    disabled={savingNewEmp}
+                    onClick={() => setAddModalStep('form')}
+                    className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
                   >
-                    {showNewEmpPwd ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
+                    ← Back to Edit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingNewEmp}
+                    onClick={handleCreateEmployee}
+                    className="px-5 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {savingNewEmp ? 'Saving Employee...' : 'Confirm & Save Employee'}
                   </button>
                 </div>
               </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Full Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newEmp.fullName}
-                  onChange={(e) =>
-                    setNewEmp({ ...newEmp, fullName: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Work Email
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={newEmp.email}
-                  onChange={(e) => setNewEmp({ ...newEmp, email: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Department
-                </label>
-                <select
-                  value={newEmp.department}
-                  onChange={(e) =>
-                    setNewEmp({ ...newEmp, department: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                >
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.name}>
-                      {d.name} ({d.level})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Level Override <span className="text-slate-400">(Optional)</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="Inherits from Department"
-                  value={newEmp.level}
-                  onChange={(e) =>
-                    setNewEmp({ ...newEmp, level: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Designation
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newEmp.designation}
-                  onChange={(e) =>
-                    setNewEmp({ ...newEmp, designation: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Portal Role
-                </label>
-                <select
-                  value={newEmp.role}
-                  onChange={(e) =>
-                    setNewEmp({ ...newEmp, role: e.target.value as Role })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                >
-                  <option value="EMPLOYEE">EMPLOYEE</option>
-                  <option value="HR">HR</option>
-                  <option value="ADMIN">ADMIN</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Work Mode
-                </label>
-                <select
-                  value={newEmp.workMode}
-                  onChange={(e) =>
-                    setNewEmp({
-                      ...newEmp,
-                      workMode: e.target.value as WorkMode,
-                      isWfhExempt: e.target.value === 'WFH',
-                    })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                >
-                  <option value="ONSITE">ONSITE (Geofenced)</option>
-                  <option value="HYBRID">HYBRID</option>
-                  <option value="WFH">WFH (Geofence Disabled)</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  Basic Monthly Salary (INR)
-                </label>
-                <input
-                  type="number"
-                  value={newEmp.basic}
-                  onChange={(e) =>
-                    setNewEmp({ ...newEmp, basic: Number(e.target.value) })
-                  }
-                  className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  HRA (INR)
-                </label>
-                <input
-                  type="number"
-                  value={newEmp.hra}
-                  onChange={(e) =>
-                    setNewEmp({ ...newEmp, hra: Number(e.target.value) })
-                  }
-                  className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
-                />
-              </div>
-            </div>
-
-            <label className="flex items-center gap-2 text-xs text-slate-700">
-              <input
-                type="checkbox"
-                checked={newEmp.isWfhExempt}
-                onChange={(e) =>
-                  setNewEmp({ ...newEmp, isWfhExempt: e.target.checked })
-                }
-                className="rounded border-slate-300 accent-teal-600"
-              />
-              Disable office premises geofence check for this employee (Permanent WFH)
-            </label>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowAddModal(false)}
-                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
-              >
-                Create Employee
-              </button>
-            </div>
-          </form>
+            )}
+          </div>
         </div>
       )}
 
@@ -1969,10 +2508,63 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 <>
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">
+                      PAN Number
+                    </label>
+                    <input
+                      type="text"
+                      value={editingEmp.panNumber ?? editingEmp.salary.panMasked}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          panNumber: e.target.value.toUpperCase(),
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono uppercase border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Aadhaar Number
+                    </label>
+                    <input
+                      type="text"
+                      value={editingEmp.aadhaarNumber ?? ''}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          aadhaarNumber: e.target.value,
+                        })
+                      }
+                      placeholder="12-digit Aadhaar"
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      UAN Number
+                    </label>
+                    <input
+                      type="text"
+                      value={editingEmp.salary.uanNumber}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            uanNumber: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
                       Basic Salary ({editingEmp.salary.currency})
                     </label>
                     <input
                       type="number"
+                      min={0}
                       value={editingEmp.salary.basic}
                       onChange={(e) =>
                         setEditingEmp({
@@ -1992,6 +2584,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     </label>
                     <input
                       type="number"
+                      min={0}
                       value={editingEmp.salary.hra}
                       onChange={(e) =>
                         setEditingEmp({
@@ -2007,10 +2600,51 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </div>
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">
+                      Medical Allowance
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingEmp.salary.medicalAllowance ?? 0}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            medicalAllowance: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Conveyance Allowance
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingEmp.salary.conveyance}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            conveyance: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
                       Special Allowance
                     </label>
                     <input
                       type="number"
+                      min={0}
                       value={editingEmp.salary.specialAllowance}
                       onChange={(e) =>
                         setEditingEmp({
@@ -2026,10 +2660,71 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </div>
                   <div>
                     <label className="block font-medium text-slate-700 mb-1">
+                      OT Allowance
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingEmp.salary.overtimeAllowance ?? 0}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            overtimeAllowance: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Internet Allowance
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingEmp.salary.internetAllowance ?? 0}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            internetAllowance: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      PF Deduction
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingEmp.salary.pfDeduction}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            pfDeduction: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
                       TDS Deduction
                     </label>
                     <input
                       type="number"
+                      min={0}
                       value={editingEmp.salary.tds}
                       onChange={(e) =>
                         setEditingEmp({
@@ -2043,22 +2738,80 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
                     />
                   </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Medical Insurance Deduction
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingEmp.salary.medicalInsuranceDeduction ?? 0}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            medicalInsuranceDeduction: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Other Deduction
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingEmp.salary.otherDeduction ?? 0}
+                      onChange={(e) =>
+                        setEditingEmp({
+                          ...editingEmp,
+                          salary: {
+                            ...editingEmp.salary!,
+                            otherDeduction: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
                 </>
               )}
             </div>
 
-            {editingEmp.salary && (
-              <p className="text-xs text-slate-500 font-mono tabular-nums">
-                Updated Gross:{' '}
-                {formatCurrency(
-                  editingEmp.salary.basic +
-                    editingEmp.salary.hra +
-                    editingEmp.salary.specialAllowance +
-                    editingEmp.salary.conveyance,
-                  editingEmp.salary.currency
-                )}
-              </p>
-            )}
+            {editingEmp.salary && (() => {
+              const s = editingEmp.salary;
+              const editGross =
+                s.basic +
+                s.hra +
+                (s.medicalAllowance ?? 0) +
+                s.conveyance +
+                s.specialAllowance +
+                (s.overtimeAllowance ?? 0) +
+                (s.internetAllowance ?? 0);
+              const editDed =
+                s.pfDeduction +
+                s.professionalTax +
+                s.tds +
+                (s.medicalInsuranceDeduction ?? 0) +
+                (s.otherDeduction ?? 0);
+              return (
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
+                  <span className="text-slate-600">
+                    Gross: <strong className="text-slate-900">{formatCurrency(editGross, s.currency)}</strong>
+                  </span>
+                  <span className="text-slate-600">
+                    Deductions: <strong className="text-red-700">{formatCurrency(editDed, s.currency)}</strong>
+                  </span>
+                  <span className="text-slate-600">
+                    Net Pay: <strong className="text-teal-700">{formatCurrency(editGross - editDed, s.currency)}</strong>
+                  </span>
+                </div>
+              );
+            })()}
 
             <label className="flex items-center gap-2 text-xs text-slate-700">
               <input

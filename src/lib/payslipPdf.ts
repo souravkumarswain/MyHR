@@ -9,9 +9,19 @@ export function downloadSalarySlipPdf(
   if (!employee.salary) return;
   const sal = employee.salary;
   const gross =
-    sal.basic + sal.hra + sal.specialAllowance + sal.conveyance;
+    sal.basic +
+    sal.hra +
+    sal.conveyance +
+    sal.specialAllowance +
+    (sal.medicalAllowance ?? 0) +
+    (sal.overtimeAllowance ?? 0) +
+    (sal.internetAllowance ?? 0);
   const totalDeductions =
-    sal.pfDeduction + sal.professionalTax + sal.tds;
+    sal.pfDeduction +
+    sal.professionalTax +
+    sal.tds +
+    (sal.medicalInsuranceDeduction ?? 0) +
+    (sal.otherDeduction ?? 0);
   const netPay = gross - totalDeductions;
 
   const [y, m] = monthStr.split('-').map(Number);
@@ -63,8 +73,16 @@ export function downloadSalarySlipPdf(
   const rightPairs = [
     ['Pay Period', monthLabel],
     ['Bank Account', `${sal.bankName} (•••• ${sal.accountLast4})`],
-    ['PAN / UAN', `${sal.panMasked} / ${sal.uanNumber}`],
-    ['Joining Date', employee.joiningDate],
+    [
+      'PAN / UAN',
+      `${employee.panNumber || sal.panMasked} / ${sal.uanNumber || '—'}`,
+    ],
+    [
+      employee.aadhaarNumber ? 'Aadhaar' : 'Joining Date',
+      employee.aadhaarNumber
+        ? `XXXX-XXXX-${employee.aadhaarNumber.slice(-4)} (Joined ${employee.joiningDate})`
+        : employee.joiningDate,
+    ],
   ];
 
   leftPairs.forEach(([label, val], idx) => {
@@ -108,18 +126,28 @@ export function downloadSalarySlipPdf(
   doc.text('DEDUCTIONS', rightX + 12, tableTop + 17);
   doc.text('AMOUNT', rightX + colW - 12, tableTop + 17, { align: 'right' });
 
-  const earnings = [
+  const earnings: [string, number][] = [
     ['Basic Salary', sal.basic],
     ['House Rent Allowance (HRA)', sal.hra],
-    ['Special Allowance', sal.specialAllowance],
+    ['Medical Allowance', sal.medicalAllowance ?? 0],
     ['Conveyance Allowance', sal.conveyance],
-  ] as const;
+    ['Special Allowance', sal.specialAllowance],
+    ['Overtime (OT) Allowance', sal.overtimeAllowance ?? 0],
+    ['Internet Allowance', sal.internetAllowance ?? 0],
+  ];
 
-  const deductions = [
+  const deductions: [string, number][] = [
     ['Provident Fund (PF)', sal.pfDeduction],
     ['Professional Tax', sal.professionalTax],
     ['Income Tax (TDS)', sal.tds],
-  ] as const;
+    ['Medical Insurance', sal.medicalInsuranceDeduction ?? 0],
+    [
+      sal.otherDeductionNote
+        ? `Other (${sal.otherDeductionNote.slice(0, 20)})`
+        : 'Other Deductions',
+      sal.otherDeduction ?? 0,
+    ],
+  ];
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
@@ -143,7 +171,8 @@ export function downloadSalarySlipPdf(
     doc.line(rightX, yRow + 8, rightX + colW, yRow + 8);
   });
 
-  const totalsY = tableTop + 158;
+  const maxRows = Math.max(earnings.length, deductions.length);
+  const totalsY = tableTop + 48 + maxRows * 24 + 8;
   doc.setDrawColor(203, 213, 225);
   doc.line(leftX, totalsY - 12, leftX + colW, totalsY - 12);
   doc.line(rightX, totalsY - 12, rightX + colW, totalsY - 12);

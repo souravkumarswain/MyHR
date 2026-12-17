@@ -25,11 +25,17 @@ export type TodayPresenceStatus =
 export interface SalaryStructure {
   basic: number;
   hra: number;
-  specialAllowance: number;
+  medicalAllowance?: number;
   conveyance: number;
+  specialAllowance: number;
+  overtimeAllowance?: number;
+  internetAllowance?: number;
   pfDeduction: number;
   professionalTax: number;
   tds: number;
+  medicalInsuranceDeduction?: number;
+  otherDeduction?: number;
+  otherDeductionNote?: string;
   bankName: string;
   accountLast4: string;
   panMasked: string;
@@ -81,6 +87,8 @@ export interface PrivateEmployee extends PublicEmployee {
   emergencyContactPhone: string;
   bloodGroup: string;
   address: string;
+  panNumber?: string;
+  aadhaarNumber?: string;
   salary?: SalaryStructure;
   leaveOverride?: LeaveAllocation | null;
 }
