@@ -86,11 +86,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [addModalError, setAddModalError] = useState('');
   const [savingNewEmp, setSavingNewEmp] = useState(false);
   const [showNewEmpPwd, setShowNewEmpPwd] = useState(false);
+const getTodayIsoLocal = () => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
   const [newEmp, setNewEmp] = useState({
     employeeCode: '',
     fullName: '',
     email: '',
     phone: '+91 98000 12345',
+    joiningDate: getTodayIsoLocal(),
     gender: 'MALE' as Gender,
     nationality: '',
     avatarUrl: '',
@@ -267,6 +276,10 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
       setAddModalError('Valid 12-digit Aadhaar Number is mandatory.');
       return;
     }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(newEmp.joiningDate)) {
+      setAddModalError('Please enter a valid Date of Joining (DOJ).');
+      return;
+    }
     setAddModalStep('overview');
   };
 
@@ -282,6 +295,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           fullName: newEmp.fullName,
           email: newEmp.email,
           phone: newEmp.phone,
+          joiningDate: newEmp.joiningDate,
           gender: newEmp.gender,
           nationality: newEmp.nationality.trim(),
           avatarUrl:
@@ -329,6 +343,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         employeeCode: '',
         fullName: '',
         email: '',
+        joiningDate: getTodayIsoLocal(),
         gender: 'MALE',
         nationality: '',
         avatarUrl: '',
@@ -1975,6 +1990,34 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </div>
                 </div>
 
+                {/* Date of Joining (Actual DOJ) */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                    <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
+                      Date of Joining (Actual DOJ)
+                    </h4>
+                    <span className="text-[11px] text-slate-500">
+                      Considered as the employee&apos;s official DOJ even if different from profile creation date
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Joining Date <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={newEmp.joiningDate}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, joiningDate: e.target.value })
+                        }
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 {/* Gender, Nationality & Profile Picture Placeholder */}
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
                   <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
@@ -2512,12 +2555,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     </div>
                   </div>
                   <div>
-                    <p className="text-slate-400">Department & Role</p>
+                    <p className="text-slate-400">Department, Role &amp; DOJ</p>
                     <p className="font-semibold text-slate-900 mt-0.5">
                       {newEmp.designation}
                     </p>
                     <p className="text-[11px] text-slate-500">
-                      {newEmp.department} ({newEmp.workMode})
+                      {newEmp.department} ({newEmp.workMode}) · DOJ{' '}
+                      <span className="font-mono font-semibold text-slate-700">
+                        {newEmp.joiningDate}
+                      </span>
                     </p>
                   </div>
                   <div>
@@ -2837,6 +2883,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     setEditingEmp({ ...editingEmp, phone: e.target.value })
                   }
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Date of Joining (Actual DOJ)
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={editingEmp.joiningDate}
+                  onChange={(e) =>
+                    setEditingEmp({ ...editingEmp, joiningDate: e.target.value })
+                  }
+                  className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
                 />
               </div>
               <div>

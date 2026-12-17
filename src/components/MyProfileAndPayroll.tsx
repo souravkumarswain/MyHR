@@ -8,11 +8,13 @@ import {
   Lock,
   Mail,
   MapPin,
+  PartyPopper,
   Pencil,
   Phone,
   RotateCcw,
   Save,
   ShieldCheck,
+  Sparkles,
   User,
   X,
 } from 'lucide-react';
@@ -25,6 +27,7 @@ import {
   isEmojiPlaceholder,
   readAvatarFileAsDataUrl,
 } from './EmployeeAvatar';
+import { getWorkAnniversaryInfo } from './WorkAnniversaryModal';
 
 interface MyProfileAndPayrollProps {
   token: string;
@@ -32,6 +35,7 @@ interface MyProfileAndPayrollProps {
   settings: OfficeSettings;
   branches: OfficeBranch[];
   onRefresh: () => void;
+  onCelebrateAnniversary?: () => void;
 }
 
 const EXAMPLES = {
@@ -59,7 +63,9 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
   settings,
   branches,
   onRefresh,
+  onCelebrateAnniversary,
 }) => {
+  const anniversary = getWorkAnniversaryInfo(user.joiningDate);
   const now = new Date();
   const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const [slipMonth, setSlipMonth] = useState(defaultMonth);
@@ -225,6 +231,37 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
         </div>
       </div>
 
+      {anniversary.isAnniversaryToday && (
+        <div className="bg-gradient-to-r from-teal-700 via-teal-600 to-emerald-600 text-white rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5 text-amber-300" />
+            </div>
+            <div>
+              <p className="font-display text-base font-bold">
+                Happy {anniversary.ordinal} Work Anniversary!
+              </p>
+              <p className="text-xs text-teal-50 mt-0.5">
+                Celebrating {anniversary.years}{' '}
+                {anniversary.years === 1 ? 'year' : 'years'} with{' '}
+                {settings.companyName} (Actual DOJ:{' '}
+                <span className="font-mono font-semibold">{user.joiningDate}</span>).
+              </p>
+            </div>
+          </div>
+          {onCelebrateAnniversary && (
+            <button
+              type="button"
+              onClick={onCelebrateAnniversary}
+              className="px-4 py-2 rounded-lg bg-white text-teal-800 hover:bg-teal-50 text-xs font-semibold inline-flex items-center gap-1.5 self-start sm:self-center shrink-0 cursor-pointer"
+            >
+              <PartyPopper className="w-4 h-4" />
+              Celebrate with Confetti
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Top Profile Identity Card */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="flex items-center gap-4">
@@ -243,7 +280,7 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
               {user.fullName}
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              {user.designation} · {user.department} · Joined {user.joiningDate}
+              {user.designation} · {user.department} · DOJ {user.joiningDate}
             </p>
           </div>
         </div>

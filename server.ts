@@ -1350,7 +1350,11 @@ async function startServer() {
       role: body.role === 'ADMIN' || body.role === 'HR' ? body.role : 'EMPLOYEE',
       reportingManagerId: body.reportingManagerId || 'emp_admin_001',
       officeBranch: body.officeBranch || db.settings.headquartersName,
-      joiningDate: body.joiningDate || getLocalDateStr(),
+      joiningDate:
+        typeof body.joiningDate === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(body.joiningDate.trim())
+          ? body.joiningDate.trim()
+          : getLocalDateStr(),
       avatarUrl,
       workMode: (body.workMode as WorkMode) || 'ONSITE',
       isWfhExempt: Boolean(body.isWfhExempt || body.workMode === 'WFH'),
@@ -1530,6 +1534,11 @@ async function startServer() {
           typeof body.officeBranch === 'string'
             ? body.officeBranch.trim()
             : existing.officeBranch,
+        joiningDate:
+          typeof body.joiningDate === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(body.joiningDate.trim())
+            ? body.joiningDate.trim()
+            : existing.joiningDate,
         workMode:
           body.workMode === 'ONSITE' ||
           body.workMode === 'HYBRID' ||
