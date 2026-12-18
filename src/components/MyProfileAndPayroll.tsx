@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Gender, OfficeBranch, OfficeSettings, PrivateEmployee } from '../types';
-import { apiFetch, formatCurrency } from '../lib/api';
+import { ApiError, apiFetch, formatCurrency } from '../lib/api';
 import { downloadSalarySlipPdf } from '../lib/payslipPdf';
 import {
   EmployeeAvatar,
@@ -159,32 +159,44 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
     e.preventDefault();
     setFeedback(null);
     setSaving(true);
+    const payload = JSON.stringify({
+      avatarUrl: draft.avatarUrl,
+      gender: draft.gender,
+      nationality: draft.nationality.trim(),
+      personalEmail: draft.personalEmail.trim(),
+      officeBranch: draft.officeBranch.trim(),
+      address: draft.address.trim(),
+      bloodGroup: draft.bloodGroup.trim(),
+      emergencyContactName: draft.emergencyContactName.trim(),
+      emergencyContactPhone: draft.emergencyContactPhone.trim(),
+      editedFields: [
+        'avatarUrl',
+        'gender',
+        'nationality',
+        'personalEmail',
+        'officeBranch',
+        'address',
+        'bloodGroup',
+        'emergencyContactName',
+        'emergencyContactPhone',
+      ],
+    });
     try {
-      await apiFetch('/api/me/shared-details', token, {
-        method: 'PUT',
-        body: JSON.stringify({
-          avatarUrl: draft.avatarUrl,
-          gender: draft.gender,
-          nationality: draft.nationality.trim(),
-          personalEmail: draft.personalEmail.trim(),
-          officeBranch: draft.officeBranch.trim(),
-          address: draft.address.trim(),
-          bloodGroup: draft.bloodGroup.trim(),
-          emergencyContactName: draft.emergencyContactName.trim(),
-          emergencyContactPhone: draft.emergencyContactPhone.trim(),
-          editedFields: [
-            'avatarUrl',
-            'gender',
-            'nationality',
-            'personalEmail',
-            'officeBranch',
-            'address',
-            'bloodGroup',
-            'emergencyContactName',
-            'emergencyContactPhone',
-          ],
-        }),
-      });
+      try {
+        await apiFetch('/api/me/shared-details', token, {
+          method: 'POST',
+          body: payload,
+        });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          await apiFetch('/api/me/shared-details', token, {
+            method: 'PUT',
+            body: payload,
+          });
+        } else {
+          throw err;
+        }
+      }
       setEditingShared(false);
       setFeedback({
         type: 'ok',
@@ -192,9 +204,15 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
       });
       onRefresh();
     } catch (err) {
+      const msg =
+        err instanceof ApiError && err.status === 404 && err.message.startsWith('Request failed')
+          ? 'Save endpoint returned 404. Please stop any previous Node server on port 3000 and restart with "npm run dev".'
+          : err instanceof Error
+          ? err.message
+          : 'Failed to save details.';
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Failed to save details.',
+        text: msg,
       });
     } finally {
       setSaving(false);

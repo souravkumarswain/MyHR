@@ -555,7 +555,7 @@ async function startServer() {
   });
 
   // Update "Details Shared With Company" (Official email, joining phone, PAN, Aadhaar & UAN are strictly immutable)
-  app.put('/api/me/shared-details', requireAuth, (req: AuthedRequest, res) => {
+  const handleUpdateSharedDetails = (req: AuthedRequest, res: Response) => {
     const db = req.company!;
     const currentUser = req.currentUser!;
     const idx = db.employees.findIndex((e) => e.id === currentUser.id);
@@ -675,7 +675,11 @@ async function startServer() {
     db.employees[idx] = updated;
     saveDb(db);
     res.json({ employee: toPrivateEmployee(db, updated, true) });
-  });
+  };
+
+  app.put('/api/me/shared-details', requireAuth, handleUpdateSharedDetails);
+  app.post('/api/me/shared-details', requireAuth, handleUpdateSharedDetails);
+  app.patch('/api/me/shared-details', requireAuth, handleUpdateSharedDetails);
 
   // Dashboard snapshot
   app.get('/api/dashboard', requireAuth, (req: AuthedRequest, res) => {
@@ -2833,6 +2837,12 @@ async function startServer() {
       res.json({ ticket: db.tickets[idx] });
     }
   );
+
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      error: `API route not found (${req.method} ${req.originalUrl}). Restart the backend server with "npm run dev".`,
+    });
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
