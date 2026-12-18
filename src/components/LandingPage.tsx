@@ -26,6 +26,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { CompanySummary } from '../types';
+import { BrandLogo } from './BrandLogo';
 
 interface LandingPageProps {
   companies: CompanySummary[];
@@ -295,9 +296,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between gap-8">
           <a
             href="#top"
-            className="font-display text-xl font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+            aria-label="MyHR Home"
+            className="inline-flex items-center whitespace-nowrap shrink-0"
           >
-            MyHR
+            <BrandLogo surface="dark" size="md" />
           </a>
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-300">
@@ -1015,10 +1017,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <footer className="bg-[#081116] text-slate-400 border-t border-slate-800">
         <div className="max-w-7xl mx-auto px-6 py-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
           <div>
-            <span className="font-display text-lg font-bold text-white">
-              MyHR
-            </span>
-            <p className="text-xs text-slate-400 mt-1">
+            <BrandLogo surface="dark" size="md" />
+            <p className="text-xs text-slate-400 mt-1.5">
               Multi-Company Workforce, Geofenced Attendance & Payroll Platform
             </p>
           </div>

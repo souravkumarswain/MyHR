@@ -37,6 +37,7 @@ import { AttendanceAndRequests } from './components/AttendanceAndRequests';
 import { DirectoryAndStructure } from './components/DirectoryAndStructure';
 import { MyProfileAndPayroll } from './components/MyProfileAndPayroll';
 import { AdminConsole } from './components/AdminConsole';
+import { BrandLogo } from './components/BrandLogo';
 import { EmployeeAvatar } from './components/EmployeeAvatar';
 import {
   WorkAnniversaryModal,
@@ -208,6 +209,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-md w-full text-center">
+          <BrandLogo surface="badge" size="sm" className="mb-3" />
           <h1 className="font-display text-lg font-bold text-slate-900">
             MyHR Connection Issue
           </h1>
@@ -219,7 +221,8 @@ export default function App() {
 
   if (!bootstrap) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3">
+        <BrandLogo surface="badge" size="sm" />
         <div className="text-sm font-medium text-slate-500">
           Loading MyHR portal...
         </div>
@@ -310,13 +313,8 @@ export default function App() {
       )}
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-[#081116] text-white border-r border-slate-900">
-        <div className="px-6 py-5 border-b border-slate-800/80 flex items-center gap-3 shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center font-display font-bold text-base shrink-0">
-            M
-          </div>
-          <span className="font-display font-bold text-lg tracking-tight whitespace-nowrap">
-            MyHR
-          </span>
+        <div className="px-6 py-4 border-b border-slate-800/80 flex items-center shrink-0">
+          <BrandLogo surface="dark" size="md" />
         </div>
 
         <div className="px-4 py-4 border-b border-slate-800/80 shrink-0">
@@ -390,8 +388,8 @@ export default function App() {
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative w-64 max-w-[80vw] bg-[#081116] text-white flex flex-col h-full z-10">
-            <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
-              <span className="font-display font-bold text-lg">MyHR</span>
+            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+              <BrandLogo surface="dark" size="sm" />
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}

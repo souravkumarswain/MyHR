@@ -51,3 +51,33 @@
   background-color: #0d9488;
 }
 
+.brand-logo-lockup {
+  position: relative;
+  overflow: hidden;
+  display: block;
+}
+
+.brand-logo-lockup-img {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 126%;
+  max-width: none;
+  height: auto;
+  transform: translate(-50%, -46%);
+  mix-blend-mode: lighten;
+  filter: contrast(1.16) brightness(0.96);
+  -webkit-mask-image: radial-gradient(
+    ellipse 96% 90% at 50% 48%,
+    #000 72%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 96% 90% at 50% 48%,
+    #000 72%,
+    transparent 100%
+  );
+  pointer-events: none;
+  user-select: none;
+}
+

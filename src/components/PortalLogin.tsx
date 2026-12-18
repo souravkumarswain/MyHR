@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { BootstrapStatus, OfficeSettings, PrivateEmployee } from '../types';
 import { apiFetch } from '../lib/api';
+import { BrandLogo } from './BrandLogo';
 
 interface PortalLoginProps {
   bootstrap: BootstrapStatus;
@@ -205,7 +206,7 @@ export const PortalLogin: React.FC<PortalLoginProps> = ({
             <ArrowLeft className="w-4 h-4" />
             Back to MyHR Home
           </button>
-          <span className="font-display font-bold text-lg text-white">MyHR</span>
+          <BrandLogo surface="badge" size="sm" />
         </div>
 
         <div className="relative z-10 max-w-xl mt-10 lg:mt-0">
