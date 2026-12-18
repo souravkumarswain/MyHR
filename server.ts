@@ -1096,7 +1096,7 @@ async function startServer() {
     }
   );
 
-  // Attendance Check-In (enforces 20-30m geofence unless WFH exempt/approved)
+  // Attendance Check-In (enforces 20-150m geofence unless WFH exempt/approved)
   app.post('/api/attendance/check-in', requireAuth, (req: AuthedRequest, res) => {
     const db = req.company!;
     const user = req.currentUser!;
@@ -1199,7 +1199,7 @@ async function startServer() {
     });
   });
 
-  // Attendance Check-Out (enforces 20-30m geofence unless WFH exempt/approved)
+  // Attendance Check-Out (enforces 20-150m geofence unless WFH exempt/approved)
   app.post('/api/attendance/check-out', requireAuth, (req: AuthedRequest, res) => {
     const db = req.company!;
     const user = req.currentUser!;
@@ -2442,7 +2442,7 @@ async function startServer() {
     }
   );
 
-  // ADMIN-ONLY: Update office settings & geofence (20-30m circle)
+  // ADMIN-ONLY: Update office settings & geofence (20-150m circle)
   app.put('/api/admin/settings', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
     const db = req.company!;
     const body = req.body as Partial<typeof db.settings>;
@@ -2473,7 +2473,7 @@ async function startServer() {
       db.settings.longitude = body.longitude;
     }
     if (typeof body.radiusMeters === 'number' && Number.isFinite(body.radiusMeters)) {
-      db.settings.radiusMeters = Math.min(30, Math.max(20, Math.round(body.radiusMeters)));
+      db.settings.radiusMeters = Math.min(150, Math.max(20, Math.round(body.radiusMeters)));
     }
     if (typeof body.shiftStartTime === 'string' && /^\d{2}:\d{2}$/.test(body.shiftStartTime)) {
       db.settings.shiftStartTime = body.shiftStartTime;

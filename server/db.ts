@@ -1268,7 +1268,7 @@ export function createNewCompanyWorkspace(params: {
       {
         id: `ann_welcome_${Date.now()}`,
         title: `Welcome to ${params.companyName.trim()} on MyHR`,
-        body: 'Your company portal is active. Add employees in Admin Console, configure your 20–30m office premises circle, and begin tracking attendance.',
+        body: 'Your company portal is active. Add employees in Admin Console, configure your 20–150m office premises circle, and begin tracking attendance.',
         category: 'GENERAL',
         authorName: params.adminName.trim().slice(0, 80),
         createdAt: new Date().toISOString(),

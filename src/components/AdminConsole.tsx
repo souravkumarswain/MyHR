@@ -1264,7 +1264,7 @@ const getTodayIsoLocal = () => {
           <div className="flex items-center justify-between">
             <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
               <MapPin className="w-4 h-4 text-teal-600" />
-              Office Premises Geofence (20m – 30m Circle)
+              Office Premises Geofence (20m – 150m Circle)
             </h2>
             <button
               type="button"
@@ -1341,18 +1341,36 @@ const getTodayIsoLocal = () => {
           </div>
 
           <div>
-            <div className="flex items-center justify-between text-xs mb-1">
+            <div className="flex items-center justify-between text-xs mb-1.5">
               <span className="font-medium text-slate-700">
-                Allowed Premises Circle Radius
+                Allowed Premises Circle Radius (20m – 150m)
               </span>
-              <span className="font-mono font-bold text-teal-600 tabular-nums">
-                {radiusMeters} meters
-              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={20}
+                  max={150}
+                  step={1}
+                  value={radiusMeters}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    if (Number.isNaN(parsed)) return;
+                    setRadiusMeters(Math.min(150, Math.max(0, Math.round(parsed))));
+                  }}
+                  onBlur={() => {
+                    setRadiusMeters((prev) =>
+                      Math.min(150, Math.max(20, Math.round(Number(prev) || 20)))
+                    );
+                  }}
+                  className="w-16 px-2 py-1 text-right font-mono font-bold text-teal-700 border border-slate-300 rounded-md bg-white tabular-nums"
+                />
+                <span className="font-mono font-semibold text-slate-500">m</span>
+              </div>
             </div>
             <input
               type="range"
               min={20}
-              max={30}
+              max={150}
               step={1}
               value={radiusMeters}
               onChange={(e) => setRadiusMeters(Number(e.target.value))}
@@ -1360,8 +1378,8 @@ const getTodayIsoLocal = () => {
             />
             <div className="flex justify-between text-[11px] text-slate-400 font-mono">
               <span>20m strict</span>
-              <span>25m balanced</span>
-              <span>30m campus</span>
+              <span>75m balanced</span>
+              <span>150m campus max</span>
             </div>
           </div>
 

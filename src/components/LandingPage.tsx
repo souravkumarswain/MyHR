@@ -104,10 +104,10 @@ const MODULES = [
     title: 'Time Office, GPS Fence & Excel',
     icon: CalendarCheck,
     summary:
-      'Verify check-ins inside a 20–30m office circle, disable GPS fencing for approved WFH staff, manage leaves, and export Red/Yellow Excel sheets.',
+      'Verify check-ins inside a 20–150m office circle, disable GPS fencing for approved WFH staff, manage leaves, and export Red/Yellow Excel sheets.',
     outcome: 'Prevents off-site proxy punches and cuts month-end HR reconciliation to seconds.',
     points: [
-      'Configurable 20m–30m GPS premises boundary per company HQ',
+      'Configurable 20m–150m GPS premises boundary per company HQ',
       'Self-service leave applications and WFH requests with HR approvals',
       'Downloadable `.xlsx` sheet highlighting Absent (Red) and Late Login (Yellow)',
     ],
@@ -359,7 +359,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </h1>
               <p className="mt-5 text-base text-slate-300 leading-relaxed max-w-xl">
                 Set up your company portal in minutes. Manage employee records,
-                enforce 20–30m office geofence check-ins, approve leaves and WFH
+                enforce 20–150m office geofence check-ins, approve leaves and WFH
                 requests, export color-coded Excel registers, and issue PDF salary
                 slips without enterprise bloat.
               </p>
@@ -406,7 +406,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       </p>
                     </div>
                     <span className="font-mono text-xs text-slate-300 tabular-nums whitespace-nowrap shrink-0">
-                      20–30m GPS
+                      20–150m GPS
                     </span>
                   </div>
 
@@ -439,7 +439,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="mt-12 pt-8 border-t border-white/10 grid grid-cols-2 lg:grid-cols-4 gap-6">
             <div>
               <p className="font-mono text-2xl font-bold text-teal-400 tabular-nums">
-                20–30m
+                20–150m
               </p>
               <p className="text-xs text-slate-400 mt-1">
                 Configurable GPS premises circle per office branch
@@ -493,7 +493,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </h2>
             <p className="mt-3 text-sm text-slate-600 leading-relaxed">
               Swipe or cycle through all 10 interactive modules—from hiring and
-              Core HR to 20–30m GPS attendance, payroll slips, expenses, OKRs,
+              Core HR to 20–150m GPS attendance, payroll slips, expenses, OKRs,
               engagement, asset custody, and helpdesk.
             </p>
           </div>
@@ -783,7 +783,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <span>Geofenced Check-In & Check-Out</span>
                 </div>
                 <h3 className="font-display text-lg font-bold text-slate-900 mt-2">
-                  20m to 30m Office Circle Enforcement
+                  20m to 150m Office Circle Enforcement
                 </h3>
                 <p className="text-xs text-slate-600 mt-2 leading-relaxed">
                   Employees must be physically inside the configured office radius

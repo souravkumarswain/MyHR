@@ -403,7 +403,7 @@ export const GeofenceWidget: React.FC<GeofenceWidgetProps> = ({
               strokeWidth="1"
               strokeDasharray="3 3"
             />
-            {/* Allowed 20-30m Geofence Zone */}
+            {/* Allowed 20-150m Geofence Zone */}
             <circle
               cx="72"
               cy="72"

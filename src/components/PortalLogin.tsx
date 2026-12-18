@@ -220,7 +220,7 @@ export const PortalLogin: React.FC<PortalLoginProps> = ({
           </h1>
           <p className="mt-4 text-sm text-slate-300 leading-relaxed max-w-lg">
             Sign in with your Company Code and Employee ID, or register a new
-            company workspace with its own Admin console and 20–30m office
+            company workspace with its own Admin console and 20–150m office
             premises perimeter.
           </p>
 
@@ -228,7 +228,7 @@ export const PortalLogin: React.FC<PortalLoginProps> = ({
             <div>
               <p className="text-xs text-slate-400">Premises Circle</p>
               <p className="text-sm font-semibold text-white mt-1 tabular-nums">
-                20m – 30m GPS Fence
+                20m – 150m GPS Fence
               </p>
             </div>
             <div>
