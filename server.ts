@@ -25,6 +25,14 @@ import {
 } from './server/db.ts';
 import type { DatabaseState, StoredEmployee } from './server/db.ts';
 import { generateMonthlyAttendanceWorkbook } from './server/excel.ts';
+import {
+  AADHAAR_REGEX,
+  PAN_REGEX,
+  UAN_REGEX,
+  WORK_EMAIL_REGEX,
+  checkEmailDomainMx,
+  dispatchPortalRegistrationConfirmation,
+} from './server/mailer.ts';
 import type {
   AssetCategory,
   CandidateStage,
@@ -1232,8 +1240,135 @@ async function startServer() {
     });
   });
 
+  // ADMIN-ONLY: Verify Employee ID, PAN, Aadhaar, UAN, and Work Email before onboarding
+  app.post(
+    '/api/admin/employees/verify-fields',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const body = req.body as {
+        employeeCode?: unknown;
+        panNumber?: unknown;
+        aadhaarNumber?: unknown;
+        uanNumber?: unknown;
+        email?: unknown;
+      };
+
+      const codeProvided = body.employeeCode !== undefined;
+      const rawCode =
+        typeof body.employeeCode === 'string'
+          ? body.employeeCode.trim().toUpperCase()
+          : '';
+      const rawPan =
+        typeof body.panNumber === 'string'
+          ? body.panNumber.trim().toUpperCase()
+          : '';
+      const rawAadhaar =
+        typeof body.aadhaarNumber === 'string'
+          ? body.aadhaarNumber.trim()
+          : '';
+      const rawUan =
+        typeof body.uanNumber === 'string' ? body.uanNumber.trim() : '';
+      const rawEmail =
+        typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+
+      const codeNonEmpty = rawCode.length > 0;
+      const codeMatch = rawCode
+        ? db.employees.find(
+            (e) => e.employeeCode.trim().toUpperCase() === rawCode
+          )
+        : undefined;
+      const codeUnique = !codeMatch;
+      const codeOk = codeNonEmpty && codeUnique;
+
+      const panFormatValid = PAN_REGEX.test(rawPan);
+      const panUnique =
+        !rawPan ||
+        !db.employees.some(
+          (e) => (e.panNumber || '').trim().toUpperCase() === rawPan
+        );
+
+      const aadhaarFormatValid = AADHAAR_REGEX.test(rawAadhaar);
+      const aadhaarUnique =
+        !rawAadhaar ||
+        !db.employees.some(
+          (e) => (e.aadhaarNumber || '').trim() === rawAadhaar
+        );
+
+      const uanFormatValid = UAN_REGEX.test(rawUan);
+      const uanUnique =
+        !rawUan ||
+        !db.employees.some(
+          (e) => (e.salary?.uanNumber || '').trim() === rawUan
+        );
+
+      const emailFormatValid = WORK_EMAIL_REGEX.test(rawEmail);
+      const emailUnique =
+        !rawEmail ||
+        !db.employees.some((e) => e.email.trim().toLowerCase() === rawEmail);
+      const mxInfo = emailFormatValid
+        ? await checkEmailDomainMx(rawEmail)
+        : { mxVerified: false };
+
+      const panOk = panFormatValid && panUnique;
+      const aadhaarOk = aadhaarFormatValid && aadhaarUnique;
+      const uanOk = uanFormatValid && uanUnique;
+      const emailOk = emailFormatValid && emailUnique;
+
+      res.json({
+        employeeCode: {
+          valid: codeOk,
+          message: !codeNonEmpty
+            ? 'Employee ID is required.'
+            : !codeUnique
+            ? `Employee ID ${rawCode} is already assigned to ${codeMatch?.fullName || 'another employee'}.`
+            : `Unique Employee ID verified (${rawCode}).`,
+        },
+        pan: {
+          valid: panOk,
+          message: !panFormatValid
+            ? 'PAN must be 5 letters, 4 digits, 1 letter (e.g. ABCDE1234F).'
+            : !panUnique
+            ? 'PAN Number is already registered to another employee.'
+            : 'Verified PAN format (5 letters, 4 digits, 1 letter).',
+        },
+        aadhaar: {
+          valid: aadhaarOk,
+          message: !aadhaarFormatValid
+            ? 'Aadhaar Number must be 12 numeric characters only.'
+            : !aadhaarUnique
+            ? 'Aadhaar Number is already registered to another employee.'
+            : 'Verified 12-digit Aadhaar Number.',
+        },
+        uan: {
+          valid: uanOk,
+          message: !uanFormatValid
+            ? 'UAN Number must be strictly 12 numeric digits (e.g. 100948271102).'
+            : !uanUnique
+            ? 'UAN Number is already assigned to another employee.'
+            : 'Verified 12-digit UAN Number.',
+        },
+        workEmail: {
+          valid: emailOk,
+          mxVerified: mxInfo.mxVerified,
+          mxHost: mxInfo.mxHost,
+          message: !emailFormatValid
+            ? 'Enter a valid work email address (e.g. name@company.com).'
+            : !emailUnique
+            ? 'Work Email is already registered in this company portal.'
+            : mxInfo.mxVerified
+            ? `Verified & domain mail server confirmed (${mxInfo.mxHost}).`
+            : 'Format verified & available for portal registration confirmation.',
+        },
+        allVerified:
+          (!codeProvided || codeOk) && panOk && aadhaarOk && uanOk && emailOk,
+      });
+    }
+  );
+
   // ADMIN-ONLY: Create employee
-  app.post('/api/admin/employees', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.post('/api/admin/employees', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const db = req.company!;
     const body = req.body as Partial<StoredEmployee> & { password?: string };
 
@@ -1248,32 +1383,94 @@ async function startServer() {
     ) {
       res.status(400).json({
         error:
-          'Employee ID, full name, email, department, designation, and a password (min 6 chars) are required.',
+          'Employee ID, full name, work email, department, designation, and a password (min 6 chars) are required.',
       });
       return;
     }
 
-    const rawPan = typeof body.panNumber === 'string' ? body.panNumber.trim().toUpperCase() : '';
-    const rawAadhaar =
-      typeof body.aadhaarNumber === 'string'
-        ? body.aadhaarNumber.replace(/[\s-]/g, '').trim()
-        : '';
-    if (!rawPan || !/^[A-Z0-9]{5,15}$/.test(rawPan)) {
+    const cleanEmail = body.email.trim();
+    if (!WORK_EMAIL_REGEX.test(cleanEmail)) {
       res.status(400).json({
-        error: 'Valid PAN Number is mandatory (e.g. ABCDE1234F).',
+        error: 'Please enter a valid Work Email address (e.g. name@company.com).',
       });
       return;
     }
-    if (!rawAadhaar || !/^\d{12}$/.test(rawAadhaar)) {
+    if (
+      db.employees.some(
+        (e) => e.email.trim().toLowerCase() === cleanEmail.toLowerCase()
+      )
+    ) {
+      res.status(409).json({
+        error: `Work Email ${cleanEmail} is already registered in this company portal.`,
+      });
+      return;
+    }
+
+    const rawPan =
+      typeof body.panNumber === 'string' ? body.panNumber.trim().toUpperCase() : '';
+    const rawAadhaar =
+      typeof body.aadhaarNumber === 'string' ? body.aadhaarNumber.trim() : '';
+    const rawUan =
+      typeof body.salary?.uanNumber === 'string'
+        ? body.salary.uanNumber.trim()
+        : '';
+
+    if (!rawPan || !PAN_REGEX.test(rawPan)) {
       res.status(400).json({
-        error: 'Valid 12-digit Aadhaar Number is mandatory.',
+        error:
+          'PAN Number must follow the fixed 10-character format: 5 letters, 4 digits, 1 letter (e.g. ABCDE1234F).',
+      });
+      return;
+    }
+    if (
+      db.employees.some(
+        (e) => (e.panNumber || '').trim().toUpperCase() === rawPan
+      )
+    ) {
+      res.status(409).json({
+        error: `PAN Number ${rawPan} is already registered to another employee.`,
+      });
+      return;
+    }
+
+    if (!rawAadhaar || !AADHAAR_REGEX.test(rawAadhaar)) {
+      res.status(400).json({
+        error: 'Aadhaar Number must be verified and strictly 12 characters (digits only).',
+      });
+      return;
+    }
+    if (
+      db.employees.some((e) => (e.aadhaarNumber || '').trim() === rawAadhaar)
+    ) {
+      res.status(409).json({
+        error: 'This Aadhaar Number is already registered to another employee.',
+      });
+      return;
+    }
+
+    if (!rawUan || !UAN_REGEX.test(rawUan)) {
+      res.status(400).json({
+        error: 'UAN Number must be verified and strictly 12 digits (e.g. 100948271102).',
+      });
+      return;
+    }
+    if (
+      db.employees.some((e) => (e.salary?.uanNumber || '').trim() === rawUan)
+    ) {
+      res.status(409).json({
+        error: `UAN Number ${rawUan} is already assigned to another employee.`,
       });
       return;
     }
 
     const code = body.employeeCode.trim().toUpperCase();
-    if (db.employees.some((e) => e.employeeCode.toUpperCase() === code)) {
-      res.status(409).json({ error: `Employee ID ${code} already exists.` });
+    const existingByCode = db.employees.find(
+      (e) => e.employeeCode.trim().toUpperCase() === code
+    );
+    if (existingByCode) {
+      res.status(409).json({
+        error: `Employee ID ${code} is already assigned to ${existingByCode.fullName}. Duplicate Employee IDs are not allowed.`,
+      });
       return;
     }
 
@@ -1285,14 +1482,7 @@ async function startServer() {
     }
     const avatarUrl = avatarCheck.value;
 
-    const panMasked =
-      rawPan.length >= 6
-        ? `${rawPan.slice(0, 5)}****${rawPan.slice(-1)}`
-        : rawPan;
-    const rawUan =
-      typeof body.salary?.uanNumber === 'string'
-        ? body.salary.uanNumber.trim().slice(0, 20)
-        : '';
+    const panMasked = `${rawPan.slice(0, 5)}****${rawPan.slice(-1)}`;
     const nonNeg = (val: unknown, fallback = 0) => {
       const n = Number(val ?? fallback);
       return Number.isFinite(n) && n >= 0 ? Math.round(n) : fallback;
@@ -1314,7 +1504,7 @@ async function startServer() {
       passwordHash: hashPassword(body.password.trim()),
       passwordVault: encryptPasswordVault(body.password.trim()),
       fullName: body.fullName.trim().slice(0, 80),
-      email: body.email.trim().slice(0, 120),
+      email: cleanEmail.slice(0, 120),
       personalEmail:
         typeof body.personalEmail === 'string'
           ? body.personalEmail.trim().slice(0, 120)
@@ -1412,15 +1602,38 @@ async function startServer() {
             ? body.salary.upiId.trim().slice(0, 80)
             : '',
         panMasked,
-        uanNumber: rawUan || 'Not Assigned',
+        uanNumber: rawUan,
         currency: body.salary?.currency || 'INR',
       },
       editedSharedFields: [],
     };
 
+    const portalUrl =
+      process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`;
+    const registrationConfirmation =
+      await dispatchPortalRegistrationConfirmation({
+        employeeId: newEmployee.id,
+        employeeCode: newEmployee.employeeCode,
+        fullName: newEmployee.fullName,
+        recipientEmail: newEmployee.email,
+        companyName: db.settings.companyName,
+        companyCode: db.companyCode,
+        joiningDate: newEmployee.joiningDate,
+        designation: newEmployee.designation,
+        department: newEmployee.department,
+        portalUrl,
+      });
+
     db.employees.push(newEmployee);
+    db.portalConfirmations = [
+      registrationConfirmation,
+      ...(db.portalConfirmations || []),
+    ].slice(0, 50);
     saveDb(db);
-    res.status(201).json({ employee: toPrivateEmployee(db, newEmployee, true) });
+    res.status(201).json({
+      employee: toPrivateEmployee(db, newEmployee, true),
+      registrationConfirmation,
+    });
   });
 
   // ADMIN-ONLY: Edit employee profile (including salary & WFH flag)
@@ -1438,6 +1651,115 @@ async function startServer() {
 
       const existing = db.employees[idx];
       const body = req.body as Partial<StoredEmployee>;
+
+      if (typeof body.employeeCode === 'string' && body.employeeCode.trim()) {
+        const nextCode = body.employeeCode.trim().toUpperCase();
+        const codeCollision = db.employees.find(
+          (e) =>
+            e.id !== existing.id &&
+            e.employeeCode.trim().toUpperCase() === nextCode
+        );
+        if (codeCollision) {
+          res.status(409).json({
+            error: `Employee ID ${nextCode} is already assigned to ${codeCollision.fullName}.`,
+          });
+          return;
+        }
+      }
+
+      if (typeof body.email === 'string') {
+        const nextEmail = body.email.trim();
+        if (!WORK_EMAIL_REGEX.test(nextEmail)) {
+          res.status(400).json({ error: 'Please enter a valid Work Email address.' });
+          return;
+        }
+        if (
+          db.employees.some(
+            (e) =>
+              e.id !== existing.id &&
+              e.email.trim().toLowerCase() === nextEmail.toLowerCase()
+          )
+        ) {
+          res.status(409).json({
+            error: `Work Email ${nextEmail} is already registered to another employee.`,
+          });
+          return;
+        }
+      }
+
+      if (typeof body.panNumber === 'string' && body.panNumber.trim()) {
+        const nextPan = body.panNumber.trim().toUpperCase();
+        if (!nextPan.includes('*')) {
+          if (!PAN_REGEX.test(nextPan)) {
+            res.status(400).json({
+              error:
+                'PAN Number must follow the fixed 10-character format: 5 letters, 4 digits, 1 letter (e.g. ABCDE1234F).',
+            });
+            return;
+          }
+          if (
+            db.employees.some(
+              (e) =>
+                e.id !== existing.id &&
+                (e.panNumber || '').trim().toUpperCase() === nextPan
+            )
+          ) {
+            res.status(409).json({
+              error: `PAN Number ${nextPan} is already assigned to another employee.`,
+            });
+            return;
+          }
+        }
+      }
+
+      if (typeof body.aadhaarNumber === 'string' && body.aadhaarNumber.trim()) {
+        const nextAadhaar = body.aadhaarNumber.trim();
+        if (!AADHAAR_REGEX.test(nextAadhaar)) {
+          res.status(400).json({
+            error: 'Aadhaar Number must be verified and strictly 12 characters (digits only).',
+          });
+          return;
+        }
+        if (
+          db.employees.some(
+            (e) =>
+              e.id !== existing.id &&
+              (e.aadhaarNumber || '').trim() === nextAadhaar
+          )
+        ) {
+          res.status(409).json({
+            error: 'This Aadhaar Number is already registered to another employee.',
+          });
+          return;
+        }
+      }
+
+      if (
+        typeof body.salary?.uanNumber === 'string' &&
+        body.salary.uanNumber.trim() &&
+        body.salary.uanNumber.trim() !== 'Not Assigned'
+      ) {
+        const nextUan = body.salary.uanNumber.trim();
+        if (!UAN_REGEX.test(nextUan)) {
+          res.status(400).json({
+            error: 'UAN Number must be strictly 12 digits (e.g. 100948271102).',
+          });
+          return;
+        }
+        if (
+          db.employees.some(
+            (e) =>
+              e.id !== existing.id &&
+              (e.salary?.uanNumber || '').trim() === nextUan
+          )
+        ) {
+          res.status(409).json({
+            error: `UAN Number ${nextUan} is already assigned to another employee.`,
+          });
+          return;
+        }
+      }
+
       const editGender = parseGender(body.gender) ?? existing.gender;
       let editAvatarUrl = existing.avatarUrl;
       if (body.avatarUrl !== undefined) {

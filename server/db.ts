@@ -19,6 +19,7 @@ import type {
   OfficeBranch,
   OfficeSettings,
   PerformanceGoal,
+  PortalRegistrationConfirmation,
   PrivateEmployee,
   PublicEmployee,
   RecognitionPost,
@@ -86,6 +87,7 @@ export interface DatabaseState {
   polls: EngagementPoll[];
   assets: CompanyAsset[];
   tickets: HelpdeskTicket[];
+  portalConfirmations?: PortalRegistrationConfirmation[];
 }
 
 export interface MultiCompanyStore {

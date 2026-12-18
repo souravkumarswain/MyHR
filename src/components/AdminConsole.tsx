@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import {
+  AlertCircle,
   Building2,
   Calendar,
+  CheckCircle2,
   Copy,
   Edit3,
   Eye,
   EyeOff,
   KeyRound,
+  MailCheck,
   MapPin,
   Megaphone,
   Navigation,
@@ -26,12 +29,14 @@ import type {
   LevelLeavePolicy,
   OfficeBranch,
   OfficeSettings,
+  PortalRegistrationConfirmation,
   PrivateEmployee,
   PublicEmployee,
   Role,
   WorkMode,
 } from '../types';
 import { apiFetch, formatCurrency } from '../lib/api';
+import { BankNameCombobox } from './BankNameComboBox';
 import {
   EmployeeAvatar,
   getGenderEmojiPlaceholder,
@@ -80,11 +85,35 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [lateCutoff, setLateCutoff] = useState(settings.lateCutoffTime);
   const [shiftEnd, setShiftEnd] = useState(settings.shiftEndTime);
 
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+const AADHAAR_REGEX = /^\d{12}$/;
+const UAN_REGEX = /^\d{12}$/;
+const WORK_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+
+interface VerifyFieldsResponse {
+  employeeCode?: { valid: boolean; message: string };
+  pan: { valid: boolean; message: string };
+  aadhaar: { valid: boolean; message: string };
+  uan: { valid: boolean; message: string };
+  workEmail: {
+    valid: boolean;
+    mxVerified: boolean;
+    mxHost?: string;
+    message: string;
+  };
+  allVerified: boolean;
+}
+
   // Add Employee Modal (2-step: Form -> Salary Overview)
   const [showAddModal, setShowAddModal] = useState(false);
   const [addModalStep, setAddModalStep] = useState<'form' | 'overview'>('form');
   const [addModalError, setAddModalError] = useState('');
   const [savingNewEmp, setSavingNewEmp] = useState(false);
+  const [verifyingFields, setVerifyingFields] = useState(false);
+  const [fieldVerification, setFieldVerification] =
+    useState<VerifyFieldsResponse | null>(null);
+  const [lastConfirmation, setLastConfirmation] =
+    useState<PortalRegistrationConfirmation | null>(null);
   const [showNewEmpPwd, setShowNewEmpPwd] = useState(false);
 const getTodayIsoLocal = () => {
   const d = new Date();
@@ -263,21 +292,102 @@ const getTodayIsoLocal = () => {
 
   const newEmpNet = newEmpGross - newEmpDeductions;
 
-  const handleReviewNewEmployee = (e: React.FormEvent) => {
+  const cleanNewEmpCode = newEmp.employeeCode.trim().toUpperCase();
+  const duplicateEmployeeMatch = cleanNewEmpCode
+    ? employees.find(
+        (emp) => emp.employeeCode.trim().toUpperCase() === cleanNewEmpCode
+      )
+    : undefined;
+
+  const runServerVerification = async (): Promise<VerifyFieldsResponse | null> => {
+    setVerifyingFields(true);
+    try {
+      const result = await apiFetch<VerifyFieldsResponse>(
+        '/api/admin/employees/verify-fields',
+        token,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            employeeCode: newEmp.employeeCode.trim().toUpperCase(),
+            panNumber: newEmp.panNumber.trim().toUpperCase(),
+            aadhaarNumber: newEmp.aadhaarNumber.trim(),
+            uanNumber: newEmp.uanNumber.trim(),
+            email: newEmp.email.trim(),
+          }),
+        }
+      );
+      setFieldVerification(result);
+      return result;
+    } catch (err) {
+      setAddModalError(
+        err instanceof Error ? err.message : 'Verification request failed.'
+      );
+      return null;
+    } finally {
+      setVerifyingFields(false);
+    }
+  };
+
+  const handleReviewNewEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     setAddModalError('');
+    const cleanCode = newEmp.employeeCode.trim().toUpperCase();
+    const cleanEmail = newEmp.email.trim();
     const cleanPan = newEmp.panNumber.trim().toUpperCase();
-    const cleanAadhaar = newEmp.aadhaarNumber.replace(/[\s-]/g, '').trim();
-    if (!cleanPan || !/^[A-Z0-9]{5,15}$/.test(cleanPan)) {
-      setAddModalError('Valid PAN Number is mandatory (e.g. ABCDE1234F).');
+    const cleanAadhaar = newEmp.aadhaarNumber.trim();
+    const cleanUan = newEmp.uanNumber.trim();
+
+    if (!cleanCode) {
+      setAddModalError('Employee ID is mandatory.');
       return;
     }
-    if (!cleanAadhaar || !/^\d{12}$/.test(cleanAadhaar)) {
-      setAddModalError('Valid 12-digit Aadhaar Number is mandatory.');
+    const existingWithCode = employees.find(
+      (emp) => emp.employeeCode.trim().toUpperCase() === cleanCode
+    );
+    if (existingWithCode) {
+      setAddModalError(
+        `Duplicate Employee ID: "${cleanCode}" is already assigned to ${existingWithCode.fullName}.`
+      );
+      return;
+    }
+    if (!cleanEmail || !WORK_EMAIL_REGEX.test(cleanEmail)) {
+      setAddModalError('Valid Work Email is mandatory (e.g. name@company.com).');
+      return;
+    }
+    if (!cleanPan || !PAN_REGEX.test(cleanPan)) {
+      setAddModalError(
+        'PAN Number must follow the fixed format: 5 letters, 4 digits, 1 letter (e.g. ABCDE1234F).'
+      );
+      return;
+    }
+    if (!cleanAadhaar || !AADHAAR_REGEX.test(cleanAadhaar)) {
+      setAddModalError('Aadhaar Number must be verified and strictly 12 digits only.');
+      return;
+    }
+    if (!cleanUan || !UAN_REGEX.test(cleanUan)) {
+      setAddModalError(
+        'UAN Number must be verified and strictly 12 digits (e.g. 100948271102).'
+      );
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(newEmp.joiningDate)) {
       setAddModalError('Please enter a valid Date of Joining (DOJ).');
+      return;
+    }
+
+    const verified = await runServerVerification();
+    if (!verified) return;
+    if (!verified.allVerified) {
+      const firstError =
+        (verified.employeeCode &&
+          !verified.employeeCode.valid &&
+          verified.employeeCode.message) ||
+        (!verified.workEmail.valid && verified.workEmail.message) ||
+        (!verified.pan.valid && verified.pan.message) ||
+        (!verified.aadhaar.valid && verified.aadhaar.message) ||
+        (!verified.uan.valid && verified.uan.message) ||
+        'Please resolve verification errors before continuing.';
+      setAddModalError(firstError);
       return;
     }
     setAddModalStep('overview');
@@ -288,12 +398,15 @@ const getTodayIsoLocal = () => {
     setAddModalError('');
     setSavingNewEmp(true);
     try {
-      await apiFetch('/api/admin/employees', token, {
+      const created = await apiFetch<{
+        employee: PrivateEmployee;
+        registrationConfirmation?: PortalRegistrationConfirmation;
+      }>('/api/admin/employees', token, {
         method: 'POST',
         body: JSON.stringify({
-          employeeCode: newEmp.employeeCode,
+          employeeCode: newEmp.employeeCode.trim().toUpperCase(),
           fullName: newEmp.fullName,
-          email: newEmp.email,
+          email: newEmp.email.trim(),
           phone: newEmp.phone,
           joiningDate: newEmp.joiningDate,
           gender: newEmp.gender,
@@ -301,7 +414,7 @@ const getTodayIsoLocal = () => {
           avatarUrl:
             newEmp.avatarUrl || getGenderEmojiPlaceholder(newEmp.gender),
           panNumber: newEmp.panNumber.trim().toUpperCase(),
-          aadhaarNumber: newEmp.aadhaarNumber.replace(/[\s-]/g, '').trim(),
+          aadhaarNumber: newEmp.aadhaarNumber.trim(),
           department: newEmp.department,
           ...(newEmp.level.trim() ? { level: newEmp.level.trim() } : {}),
           designation: newEmp.designation,
@@ -335,8 +448,10 @@ const getTodayIsoLocal = () => {
           },
         }),
       });
+      setLastConfirmation(created.registrationConfirmation ?? null);
       setShowAddModal(false);
       setAddModalStep('form');
+      setFieldVerification(null);
       setShowNewEmpPwd(false);
       setNewEmp({
         ...newEmp,
@@ -364,7 +479,10 @@ const getTodayIsoLocal = () => {
         otherDeduction: 0,
         otherDeductionNote: '',
       });
-      setFeedback({ type: 'ok', text: 'New employee onboarded to MyHR.' });
+      setFeedback({
+        type: 'ok',
+        text: `New employee onboarded to ${settings.companyName}. Company portal registration confirmation dispatched for ${created.employee.email}.`,
+      });
       onRefresh();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not add employee.';
@@ -826,6 +944,68 @@ const getTodayIsoLocal = () => {
           }`}
         >
           {feedback.text}
+        </div>
+      )}
+
+      {lastConfirmation && (
+        <div className="p-4 rounded-xl bg-teal-50/70 border border-teal-200 text-xs space-y-2.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <MailCheck className="w-4 h-4 text-teal-700 mt-0.5 shrink-0" />
+              <div>
+                <p className="font-semibold text-slate-900">
+                  Company Portal Registration Confirmation Dispatched
+                </p>
+                <p className="text-slate-600 mt-0.5">
+                  Confirmation for{' '}
+                  <span className="font-semibold text-slate-900">
+                    {lastConfirmation.fullName}
+                  </span>{' '}
+                  (<span className="font-mono">{lastConfirmation.employeeCode}</span>)
+                  {' '}sent to{' '}
+                  <span className="font-mono font-semibold text-teal-800">
+                    {lastConfirmation.recipientEmail}
+                  </span>
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLastConfirmation(null)}
+              aria-label="Dismiss registration confirmation"
+              className="text-slate-400 hover:text-slate-700 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-teal-200/70 text-[11px]">
+            <div>
+              <span className="text-slate-500">Company Workspace:</span>
+              <p className="font-semibold text-slate-900">
+                {lastConfirmation.companyName} ({lastConfirmation.companyCode})
+              </p>
+            </div>
+            <div>
+              <span className="text-slate-500">Delivery Status:</span>
+              <p className="font-semibold text-emerald-700">
+                {lastConfirmation.deliveryMode === 'SMTP'
+                  ? 'Email Delivered (SMTP)'
+                  : 'Confirmed in Portal Outbox'}
+              </p>
+            </div>
+            <div>
+              <span className="text-slate-500">Actual DOJ:</span>
+              <p className="font-mono font-semibold text-slate-900">
+                {lastConfirmation.joiningDate}
+              </p>
+            </div>
+            <div>
+              <span className="text-slate-500">Reference ID:</span>
+              <p className="font-mono text-slate-700 truncate">
+                {lastConfirmation.id}
+              </p>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1778,11 +1958,54 @@ const getTodayIsoLocal = () => {
                         required
                         placeholder="EMP-1005"
                         value={newEmp.employeeCode}
-                        onChange={(e) =>
-                          setNewEmp({ ...newEmp, employeeCode: e.target.value })
-                        }
-                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                        onChange={(e) => {
+                          setFieldVerification(null);
+                          setNewEmp({
+                            ...newEmp,
+                            employeeCode: e.target.value.toUpperCase(),
+                          });
+                        }}
+                        className={`w-full px-3 py-2 font-mono uppercase border rounded-lg ${
+                          duplicateEmployeeMatch ||
+                          (fieldVerification?.employeeCode &&
+                            !fieldVerification.employeeCode.valid)
+                            ? 'border-red-400 bg-red-50/40'
+                            : 'border-slate-300'
+                        }`}
                       />
+                      <p
+                        className={`mt-1 text-[11px] flex items-center gap-1 ${
+                          !cleanNewEmpCode
+                            ? 'text-slate-400'
+                            : duplicateEmployeeMatch ||
+                              (fieldVerification?.employeeCode &&
+                                !fieldVerification.employeeCode.valid)
+                            ? 'text-red-600'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {!cleanNewEmpCode ? (
+                          'Must be unique across the company (e.g. EMP-1005)'
+                        ) : duplicateEmployeeMatch ? (
+                          <>
+                            <AlertCircle className="w-3 h-3 shrink-0" />
+                            <span>
+                              Duplicate ID: already assigned to {duplicateEmployeeMatch.fullName}
+                            </span>
+                          </>
+                        ) : fieldVerification?.employeeCode &&
+                          !fieldVerification.employeeCode.valid ? (
+                          <>
+                            <AlertCircle className="w-3 h-3 shrink-0" />
+                            <span>{fieldVerification.employeeCode.message}</span>
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            <span>Unique Employee ID available ({cleanNewEmpCode})</span>
+                          </>
+                        )}
+                      </p>
                     </div>
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">
@@ -1832,15 +2055,58 @@ const getTodayIsoLocal = () => {
                       <label className="block font-medium text-slate-700 mb-1">
                         Work Email <span className="text-red-600">*</span>
                       </label>
-                      <input
-                        type="email"
-                        required
-                        value={newEmp.email}
-                        onChange={(e) =>
-                          setNewEmp({ ...newEmp, email: e.target.value })
-                        }
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                      />
+                      <div className="flex gap-1.5">
+                        <input
+                          type="email"
+                          required
+                          placeholder="name@company.com"
+                          value={newEmp.email}
+                          onChange={(e) => {
+                            setFieldVerification(null);
+                            setNewEmp({ ...newEmp, email: e.target.value });
+                          }}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                        />
+                        <button
+                          type="button"
+                          disabled={verifyingFields || !newEmp.email.trim()}
+                          onClick={runServerVerification}
+                          className="px-2.5 py-2 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 disabled:opacity-50 text-teal-700 font-semibold whitespace-nowrap cursor-pointer"
+                        >
+                          {verifyingFields ? '...' : 'Verify'}
+                        </button>
+                      </div>
+                      {newEmp.email.trim() && (
+                        <p
+                          className={`mt-1 text-[11px] flex items-center gap-1 ${
+                            fieldVerification
+                              ? fieldVerification.workEmail.valid
+                                ? 'text-emerald-700'
+                                : 'text-red-600'
+                              : WORK_EMAIL_REGEX.test(newEmp.email.trim())
+                              ? 'text-teal-700'
+                              : 'text-red-600'
+                          }`}
+                        >
+                          {fieldVerification ? (
+                            fieldVerification.workEmail.valid ? (
+                              <>
+                                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                <span>{fieldVerification.workEmail.message}</span>
+                              </>
+                            ) : (
+                              <>
+                                <AlertCircle className="w-3 h-3 shrink-0" />
+                                <span>{fieldVerification.workEmail.message}</span>
+                              </>
+                            )
+                          ) : WORK_EMAIL_REGEX.test(newEmp.email.trim()) ? (
+                            'Format valid · Click Verify or Review to confirm portal email'
+                          ) : (
+                            'Enter a valid work email (e.g. name@company.com)'
+                          )}
+                        </p>
+                      )}
                     </div>
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">
@@ -1876,16 +2142,50 @@ const getTodayIsoLocal = () => {
                       <input
                         type="text"
                         required
+                        maxLength={10}
                         placeholder="ABCDE1234F"
                         value={newEmp.panNumber}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setFieldVerification(null);
                           setNewEmp({
                             ...newEmp,
-                            panNumber: e.target.value.toUpperCase(),
-                          })
-                        }
+                            panNumber: e.target.value
+                              .toUpperCase()
+                              .replace(/[^A-Z0-9]/g, '')
+                              .slice(0, 10),
+                          });
+                        }}
                         className="w-full px-3 py-2 font-mono uppercase border border-slate-300 rounded-lg"
                       />
+                      <p
+                        className={`mt-1 text-[11px] flex items-center gap-1 ${
+                          !newEmp.panNumber
+                            ? 'text-slate-400'
+                            : PAN_REGEX.test(newEmp.panNumber.trim().toUpperCase())
+                            ? fieldVerification && !fieldVerification.pan.valid
+                              ? 'text-red-600'
+                              : 'text-emerald-700'
+                            : 'text-red-600'
+                        }`}
+                      >
+                        {!newEmp.panNumber ? (
+                          '5 letters, 4 digits, 1 letter (e.g. ABCDE1234F)'
+                        ) : PAN_REGEX.test(newEmp.panNumber.trim().toUpperCase()) ? (
+                          fieldVerification && !fieldVerification.pan.valid ? (
+                            <>
+                              <AlertCircle className="w-3 h-3 shrink-0" />
+                              <span>{fieldVerification.pan.message}</span>
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                              <span>Verified PAN format</span>
+                            </>
+                          )
+                        ) : (
+                          'Must follow 5 letters, 4 digits, 1 letter format'
+                        )}
+                      </p>
                     </div>
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">
@@ -1894,27 +2194,102 @@ const getTodayIsoLocal = () => {
                       <input
                         type="text"
                         required
-                        placeholder="12-digit Aadhaar (e.g. 123456789012)"
+                        inputMode="numeric"
+                        maxLength={12}
+                        placeholder="12 digits only (e.g. 123456789012)"
                         value={newEmp.aadhaarNumber}
-                        onChange={(e) =>
-                          setNewEmp({ ...newEmp, aadhaarNumber: e.target.value })
-                        }
+                        onChange={(e) => {
+                          setFieldVerification(null);
+                          setNewEmp({
+                            ...newEmp,
+                            aadhaarNumber: e.target.value
+                              .replace(/\D/g, '')
+                              .slice(0, 12),
+                          });
+                        }}
                         className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
                       />
+                      <p
+                        className={`mt-1 text-[11px] flex items-center gap-1 ${
+                          !newEmp.aadhaarNumber
+                            ? 'text-slate-400'
+                            : AADHAAR_REGEX.test(newEmp.aadhaarNumber)
+                            ? fieldVerification && !fieldVerification.aadhaar.valid
+                              ? 'text-red-600'
+                              : 'text-emerald-700'
+                            : 'text-red-600'
+                        }`}
+                      >
+                        {!newEmp.aadhaarNumber ? (
+                          '12 digits only (0/12)'
+                        ) : AADHAAR_REGEX.test(newEmp.aadhaarNumber) ? (
+                          fieldVerification && !fieldVerification.aadhaar.valid ? (
+                            <>
+                              <AlertCircle className="w-3 h-3 shrink-0" />
+                              <span>{fieldVerification.aadhaar.message}</span>
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                              <span>Verified 12-digit Aadhaar</span>
+                            </>
+                          )
+                        ) : (
+                          `${newEmp.aadhaarNumber.length}/12 digits — must be 12 digits only`
+                        )}
+                      </p>
                     </div>
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">
-                        UAN Number
+                        UAN Number <span className="text-red-600">*</span>
                       </label>
                       <input
                         type="text"
-                        placeholder="100948271102"
+                        required
+                        inputMode="numeric"
+                        maxLength={12}
+                        placeholder="12-digit UAN (e.g. 100948271102)"
                         value={newEmp.uanNumber}
-                        onChange={(e) =>
-                          setNewEmp({ ...newEmp, uanNumber: e.target.value })
-                        }
+                        onChange={(e) => {
+                          setFieldVerification(null);
+                          setNewEmp({
+                            ...newEmp,
+                            uanNumber: e.target.value
+                              .replace(/\D/g, '')
+                              .slice(0, 12),
+                          });
+                        }}
                         className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
                       />
+                      <p
+                        className={`mt-1 text-[11px] flex items-center gap-1 ${
+                          !newEmp.uanNumber
+                            ? 'text-slate-400'
+                            : UAN_REGEX.test(newEmp.uanNumber)
+                            ? fieldVerification && !fieldVerification.uan.valid
+                              ? 'text-red-600'
+                              : 'text-emerald-700'
+                            : 'text-red-600'
+                        }`}
+                      >
+                        {!newEmp.uanNumber ? (
+                          '12-digit EPFO UAN (0/12)'
+                        ) : UAN_REGEX.test(newEmp.uanNumber) ? (
+                          fieldVerification && !fieldVerification.uan.valid ? (
+                            <>
+                              <AlertCircle className="w-3 h-3 shrink-0" />
+                              <span>{fieldVerification.uan.message}</span>
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                              <span>Verified 12-digit UAN</span>
+                            </>
+                          )
+                        ) : (
+                          `${newEmp.uanNumber.length}/12 digits — must be 12 digits`
+                        )}
+                      </p>
                     </div>
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">
@@ -2144,14 +2519,11 @@ const getTodayIsoLocal = () => {
                       <label className="block font-medium text-slate-700 mb-1">
                         Bank Name
                       </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. HDFC Bank"
+                      <BankNameCombobox
                         value={newEmp.bankName}
-                        onChange={(e) =>
-                          setNewEmp({ ...newEmp, bankName: e.target.value })
+                        onChange={(bankName) =>
+                          setNewEmp({ ...newEmp, bankName })
                         }
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
                       />
                     </div>
                     <div>
@@ -2517,9 +2889,12 @@ const getTodayIsoLocal = () => {
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+                      disabled={verifyingFields}
+                      className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
                     >
-                      Review Salary Overview →
+                      {verifyingFields
+                        ? 'Verifying IDs & Email...'
+                        : 'Review Salary Overview →'}
                     </button>
                   </div>
                 </div>
@@ -2698,6 +3073,27 @@ const getTodayIsoLocal = () => {
                       <span className="font-mono">
                         {formatCurrency(newEmpNet * 12, 'INR')}
                       </span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs flex items-start gap-2.5">
+                  <MailCheck className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
+                  <div className="text-emerald-900">
+                    <p className="font-semibold">
+                      Identity Verified &amp; Portal Registration Confirmation Ready
+                    </p>
+                    <p className="text-[11px] text-emerald-800 mt-0.5">
+                      Employee ID (<span className="font-mono">{newEmp.employeeCode.trim().toUpperCase()}</span>),
+                      PAN (<span className="font-mono">{newEmp.panNumber.toUpperCase()}</span>),
+                      Aadhaar (<span className="font-mono">{newEmp.aadhaarNumber}</span>), and UAN (
+                      <span className="font-mono">{newEmp.uanNumber}</span>) passed verification.
+                      Confirming will register the employee and send a portal confirmation to{' '}
+                      <span className="font-mono font-semibold">{newEmp.email.trim()}</span>
+                      {fieldVerification?.workEmail.mxVerified &&
+                      fieldVerification.workEmail.mxHost
+                        ? ` (mail server verified: ${fieldVerification.workEmail.mxHost})`
+                        : ''}.
                     </p>
                   </div>
                 </div>
@@ -3042,20 +3438,17 @@ const getTodayIsoLocal = () => {
                     <label className="block font-medium text-slate-700 mb-1">
                       Bank Name
                     </label>
-                    <input
-                      type="text"
+                    <BankNameCombobox
                       value={editingEmp.salary.bankName}
-                      placeholder="e.g. HDFC Bank"
-                      onChange={(e) =>
+                      onChange={(bankName) =>
                         setEditingEmp({
                           ...editingEmp,
                           salary: {
                             ...editingEmp.salary!,
-                            bankName: e.target.value,
+                            bankName,
                           },
                         })
                       }
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                     />
                   </div>
                   <div>

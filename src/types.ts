@@ -342,3 +342,19 @@ export interface HelpdeskTicket {
   createdAt: string;
 }
 
+export interface PortalRegistrationConfirmation {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  fullName: string;
+  recipientEmail: string;
+  companyName: string;
+  companyCode: string;
+  joiningDate: string;
+  subject: string;
+  deliveryMode: 'SMTP' | 'PORTAL_CONFIRMATION';
+  status: 'SENT' | 'CONFIRMED_IN_PORTAL';
+  portalUrl: string;
+  sentAt: string;
+  messageId?: string;
+}
