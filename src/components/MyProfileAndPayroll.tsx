@@ -374,22 +374,14 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
 
           {!editingShared ? (
             <div className="space-y-3.5 text-xs">
-              <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
+              <div className="flex items-center justify-center pb-3 border-b border-slate-100">
                 <EmployeeAvatar
                   avatarUrl={user.avatarUrl}
                   gender={user.gender}
                   name={user.fullName}
-                  className="w-12 h-12 rounded-full border border-slate-200 shrink-0"
+                  className="w-14 h-14 rounded-full border border-slate-200 shrink-0"
                   emojiTextClass="text-2xl"
                 />
-                <div className="min-w-0">
-                  <p className="text-slate-400">Profile Picture</p>
-                  <p className="font-medium text-slate-800 mt-0.5">
-                    {isEmojiPlaceholder(user.avatarUrl)
-                      ? 'Default role avatar'
-                      : 'Custom profile photo'}
-                  </p>
-                </div>
               </div>
               <div>
                 <p className="text-slate-400 flex items-center justify-between">
