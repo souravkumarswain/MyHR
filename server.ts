@@ -33,6 +33,7 @@ import {
   checkEmailDomainMx,
   dispatchPortalRegistrationConfirmation,
 } from './server/mailer.ts';
+import { computePayrollAndTaxStatement } from './src/lib/payrollTaxEngine.ts';
 import type {
   AssetCategory,
   CandidateStage,
@@ -40,7 +41,9 @@ import type {
   Gender,
   LeaveBalance,
   LeaveType,
+  MonthlyAttendanceOverride,
   Role,
+  TaxProfile,
   TicketCategory,
   WorkMode,
 } from './src/types.ts';
@@ -188,6 +191,188 @@ function requireHrOrAdmin(req: AuthedRequest, res: Response, next: NextFunction)
     return;
   }
   next();
+}
+
+function sanitizeTaxProfile(raw: unknown, existing?: TaxProfile): TaxProfile {
+  const src =
+    raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const prev = existing || {};
+  const nonNeg = (val: unknown, fallback = 0) => {
+    if (val === undefined) return fallback;
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : fallback;
+  };
+  const signedNum = (val: unknown, fallback = 0) => {
+    if (val === undefined) return fallback;
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.round(n * 100) / 100 : fallback;
+  };
+
+  let monthlyTdsOverrides: Record<string, number> = {
+    ...(prev.monthlyTdsOverrides || {}),
+  };
+  if (src.monthlyTdsOverrides && typeof src.monthlyTdsOverrides === 'object') {
+    const nextOverrides: Record<string, number> = {};
+    for (const [k, v] of Object.entries(
+      src.monthlyTdsOverrides as Record<string, unknown>
+    )) {
+      if (
+        /^\d{4}-\d{2}$/.test(k) &&
+        v !== null &&
+        v !== undefined &&
+        v !== ''
+      ) {
+        const num = Number(v);
+        if (Number.isFinite(num) && num >= 0) {
+          nextOverrides[k] = Math.round(num * 100) / 100;
+        }
+      }
+    }
+    monthlyTdsOverrides = nextOverrides;
+  }
+
+  let monthlyAttendanceOverrides: Record<string, MonthlyAttendanceOverride> = {
+    ...(prev.monthlyAttendanceOverrides || {}),
+  };
+  if (
+    src.monthlyAttendanceOverrides &&
+    typeof src.monthlyAttendanceOverrides === 'object'
+  ) {
+    const nextAtt: Record<string, MonthlyAttendanceOverride> = {};
+    for (const [k, v] of Object.entries(
+      src.monthlyAttendanceOverrides as Record<string, unknown>
+    )) {
+      if (/^\d{4}-\d{2}$/.test(k) && v && typeof v === 'object') {
+        const obj = v as Record<string, unknown>;
+        const item: MonthlyAttendanceOverride = {};
+        if (obj.totalWorkingDays !== undefined && obj.totalWorkingDays !== '') {
+          const twd = Number(obj.totalWorkingDays);
+          if (Number.isFinite(twd) && twd >= 0 && twd <= 31) {
+            item.totalWorkingDays = Math.round(twd * 100) / 100;
+          }
+        }
+        if (obj.lopDays !== undefined && obj.lopDays !== '') {
+          const lop = Number(obj.lopDays);
+          if (Number.isFinite(lop) && lop >= 0 && lop <= 31) {
+            item.lopDays = Math.round(lop * 100) / 100;
+          }
+        }
+        if (item.totalWorkingDays !== undefined || item.lopDays !== undefined) {
+          nextAtt[k] = item;
+        }
+      }
+    }
+    monthlyAttendanceOverrides = nextAtt;
+  }
+
+  return {
+    taxRegime:
+      src.taxRegime === 'OLD' || src.taxRegime === 'NEW'
+        ? src.taxRegime
+        : prev.taxRegime ?? 'NEW',
+    seniority:
+      src.seniority === 'GENERAL' ||
+      src.seniority === 'SENIOR' ||
+      src.seniority === 'SUPER_SENIOR'
+        ? src.seniority
+        : prev.seniority ?? 'GENERAL',
+    tdsMode:
+      src.tdsMode === 'MANUAL' || src.tdsMode === 'AUTO'
+        ? src.tdsMode
+        : prev.tdsMode ?? 'AUTO',
+    annualBonusOrArrears: nonNeg(
+      src.annualBonusOrArrears,
+      prev.annualBonusOrArrears ?? 0
+    ),
+    perquisites17_2: nonNeg(src.perquisites17_2, prev.perquisites17_2 ?? 0),
+    profitsInLieu17_3: nonNeg(src.profitsInLieu17_3, prev.profitsInLieu17_3 ?? 0),
+    otherEmployerSalary1_e: nonNeg(
+      src.otherEmployerSalary1_e,
+      prev.otherEmployerSalary1_e ?? 0
+    ),
+    otherEmployerTdsPaid: nonNeg(
+      src.otherEmployerTdsPaid,
+      prev.otherEmployerTdsPaid ?? 0
+    ),
+    sec10_5_lta: nonNeg(src.sec10_5_lta, prev.sec10_5_lta ?? 0),
+    sec10_10_gratuity: nonNeg(src.sec10_10_gratuity, prev.sec10_10_gratuity ?? 0),
+    sec10_10A_pension: nonNeg(src.sec10_10A_pension, prev.sec10_10A_pension ?? 0),
+    sec10_10AA_leaveEncashment: nonNeg(
+      src.sec10_10AA_leaveEncashment,
+      prev.sec10_10AA_leaveEncashment ?? 0
+    ),
+    sec10_13A_hra: nonNeg(src.sec10_13A_hra, prev.sec10_13A_hra ?? 0),
+    sec10_other: nonNeg(src.sec10_other, prev.sec10_other ?? 0),
+    sec19_entertainmentAllowance: nonNeg(
+      src.sec19_entertainmentAllowance,
+      prev.sec19_entertainmentAllowance ?? 0
+    ),
+    sec19_professionalTax:
+      src.sec19_professionalTax === null
+        ? null
+        : src.sec19_professionalTax === undefined
+        ? prev.sec19_professionalTax ?? null
+        : nonNeg(src.sec19_professionalTax, 0),
+    otherIncomeHouseProperty7_a: signedNum(
+      src.otherIncomeHouseProperty7_a,
+      prev.otherIncomeHouseProperty7_a ?? 0
+    ),
+    otherIncomeOtherSources7_b: nonNeg(
+      src.otherIncomeOtherSources7_b,
+      prev.otherIncomeOtherSources7_b ?? 0
+    ),
+    chap6A_123_licPfPpf: nonNeg(
+      src.chap6A_123_licPfPpf,
+      prev.chap6A_123_licPfPpf ?? 0
+    ),
+    chap6A_123_pensionFund: nonNeg(
+      src.chap6A_123_pensionFund,
+      prev.chap6A_123_pensionFund ?? 0
+    ),
+    chap6A_124_npsTaxpayer: nonNeg(
+      src.chap6A_124_npsTaxpayer,
+      prev.chap6A_124_npsTaxpayer ?? 0
+    ),
+    chap6A_124_npsNotified1B: nonNeg(
+      src.chap6A_124_npsNotified1B,
+      prev.chap6A_124_npsNotified1B ?? 0
+    ),
+    chap6A_124_npsEmployer: nonNeg(
+      src.chap6A_124_npsEmployer,
+      prev.chap6A_124_npsEmployer ?? 0
+    ),
+    chap6A_126_healthInsurance: nonNeg(
+      src.chap6A_126_healthInsurance,
+      prev.chap6A_126_healthInsurance ?? 0
+    ),
+    chap6A_129_higherEduLoan: nonNeg(
+      src.chap6A_129_higherEduLoan,
+      prev.chap6A_129_higherEduLoan ?? 0
+    ),
+    chap6A_133_donationsGross: nonNeg(
+      src.chap6A_133_donationsGross,
+      prev.chap6A_133_donationsGross ?? 0
+    ),
+    chap6A_133_donationsQualifying: nonNeg(
+      src.chap6A_133_donationsQualifying,
+      prev.chap6A_133_donationsQualifying ?? 0
+    ),
+    chap6A_133_donationsDeductible: nonNeg(
+      src.chap6A_133_donationsDeductible,
+      prev.chap6A_133_donationsDeductible ?? 0
+    ),
+    chap6A_153_savingsInterest: nonNeg(
+      src.chap6A_153_savingsInterest,
+      prev.chap6A_153_savingsInterest ?? 0
+    ),
+    chap6A_otherProvision: nonNeg(
+      src.chap6A_otherProvision,
+      prev.chap6A_otherProvision ?? 0
+    ),
+    reliefSec89: nonNeg(src.reliefSec89, prev.reliefSec89 ?? 0),
+    monthlyTdsOverrides,
+    monthlyAttendanceOverrides,
+  };
 }
 
 function computeLeaveBalance(db: DatabaseState, employeeId: string): LeaveBalance {
@@ -758,6 +943,158 @@ async function startServer() {
     }
     res.json({ employee: toPublicEmployee(db, target), isPrivateView: false });
   });
+
+  // Payroll & Standard Income Tax Computation Statement (Self or Admin/HR)
+  app.get('/api/payroll/statement', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const requester = req.currentUser!;
+    const requestedId =
+      typeof req.query.employeeId === 'string' && req.query.employeeId.trim()
+        ? req.query.employeeId.trim()
+        : requester.id;
+
+    if (
+      requestedId !== requester.id &&
+      requester.role !== 'ADMIN' &&
+      requester.role !== 'HR'
+    ) {
+      res.status(403).json({
+        error: 'Access denied. You may only view your own salary & tax statement.',
+      });
+      return;
+    }
+
+    const target = db.employees.find((e) => e.id === requestedId);
+    if (!target) {
+      res.status(404).json({ error: 'Employee not found.' });
+      return;
+    }
+
+    const now = new Date();
+    const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const slipMonth =
+      typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month.trim())
+        ? req.query.month.trim()
+        : defaultMonth;
+
+    const statement = computePayrollAndTaxStatement({
+      employee: target,
+      slipMonth,
+      attendance: db.attendance,
+      leaves: db.leaveRequests,
+    });
+
+    if (!statement) {
+      res.status(404).json({ error: 'Payroll structure has not been assigned yet.' });
+      return;
+    }
+
+    res.json({
+      employee: toPrivateEmployee(db, target, true),
+      statement,
+    });
+  });
+
+  // Admin / Accountant / HR: Update Employee Tax Computation Profile & Payroll Variables
+  app.put(
+    '/api/admin/employees/:id/tax-profile',
+    requireAuth,
+    requireHrOrAdmin,
+    (req: AuthedRequest, res) => {
+      const db = req.company!;
+      const idx = db.employees.findIndex((e) => e.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Employee not found.' });
+        return;
+      }
+
+      const existing = db.employees[idx];
+      const body = req.body as {
+        taxProfile?: unknown;
+        salaryUpdates?: Partial<StoredEmployee['salary']>;
+        month?: string;
+      };
+
+      const nextTaxProfile = sanitizeTaxProfile(
+        body.taxProfile ?? req.body,
+        existing.salary.taxProfile
+      );
+
+      const sUp = body.salaryUpdates || {};
+      const nonNegSal = (val: unknown, fallback: number) => {
+        if (val === undefined) return fallback;
+        const n = Number(val);
+        return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : fallback;
+      };
+
+      const updated: StoredEmployee = {
+        ...existing,
+        salary: {
+          ...existing.salary,
+          basic: nonNegSal(sUp.basic, existing.salary.basic),
+          hra: nonNegSal(sUp.hra, existing.salary.hra),
+          medicalAllowance: nonNegSal(
+            sUp.medicalAllowance,
+            existing.salary.medicalAllowance ?? 0
+          ),
+          conveyance: nonNegSal(sUp.conveyance, existing.salary.conveyance),
+          specialAllowance: nonNegSal(
+            sUp.specialAllowance,
+            existing.salary.specialAllowance
+          ),
+          overtimeAllowance: nonNegSal(
+            sUp.overtimeAllowance,
+            existing.salary.overtimeAllowance ?? 0
+          ),
+          internetAllowance: nonNegSal(
+            sUp.internetAllowance,
+            existing.salary.internetAllowance ?? 0
+          ),
+          pfDeduction: nonNegSal(sUp.pfDeduction, existing.salary.pfDeduction),
+          professionalTax: nonNegSal(
+            sUp.professionalTax,
+            existing.salary.professionalTax
+          ),
+          tds: nonNegSal(sUp.tds, existing.salary.tds),
+          medicalInsuranceDeduction: nonNegSal(
+            sUp.medicalInsuranceDeduction,
+            existing.salary.medicalInsuranceDeduction ?? 0
+          ),
+          otherDeduction: nonNegSal(
+            sUp.otherDeduction,
+            existing.salary.otherDeduction ?? 0
+          ),
+          otherDeductionNote:
+            typeof sUp.otherDeductionNote === 'string'
+              ? sUp.otherDeductionNote.trim().slice(0, 80)
+              : existing.salary.otherDeductionNote ?? '',
+          taxProfile: nextTaxProfile,
+        },
+      };
+
+      db.employees[idx] = updated;
+      saveDb(db);
+
+      const now = new Date();
+      const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const slipMonth =
+        typeof body.month === 'string' && /^\d{4}-\d{2}$/.test(body.month.trim())
+          ? body.month.trim()
+          : defaultMonth;
+
+      const statement = computePayrollAndTaxStatement({
+        employee: updated,
+        slipMonth,
+        attendance: db.attendance,
+        leaves: db.leaveRequests,
+      });
+
+      res.json({
+        employee: toPrivateEmployee(db, updated, true),
+        statement,
+      });
+    }
+  );
 
   // Attendance Check-In (enforces 20-30m geofence unless WFH exempt/approved)
   app.post('/api/attendance/check-in', requireAuth, (req: AuthedRequest, res) => {
@@ -1604,6 +1941,7 @@ async function startServer() {
         panMasked,
         uanNumber: rawUan,
         currency: body.salary?.currency || 'INR',
+        taxProfile: sanitizeTaxProfile(body.salary?.taxProfile),
       },
       editedSharedFields: [],
     };
@@ -1966,6 +2304,10 @@ async function startServer() {
                   ? body.salary.uanNumber.trim().slice(0, 20)
                   : existing.salary.uanNumber,
               currency: body.salary.currency || existing.salary.currency,
+              taxProfile: sanitizeTaxProfile(
+                body.salary.taxProfile,
+                existing.salary.taxProfile
+              ),
             }
           : existing.salary,
         leaveOverride:

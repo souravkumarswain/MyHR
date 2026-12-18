@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   CreditCard,
   Download,
+  FileSpreadsheet,
   Lock,
   Mail,
   MapPin,
@@ -20,7 +21,18 @@ import {
 } from 'lucide-react';
 import type { Gender, OfficeBranch, OfficeSettings, PrivateEmployee } from '../types';
 import { ApiError, apiFetch, formatCurrency } from '../lib/api';
-import { downloadSalarySlipPdf } from '../lib/payslipPdf';
+import {
+  computePayrollAndTaxStatement,
+  type PayrollAndTaxStatement,
+} from '../lib/payrollTaxEngine';
+import {
+  downloadSalarySlipPdf,
+  downloadTaxComputationPdf,
+} from '../lib/payslipPdf';
+import {
+  IncomeTaxComputationSheet,
+  SalaryDetailsSlipCard,
+} from './SalarySlipStatementView';
 import {
   EmployeeAvatar,
   getGenderEmojiPlaceholder,
@@ -69,6 +81,11 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
   const now = new Date();
   const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const [slipMonth, setSlipMonth] = useState(defaultMonth);
+  const [payrollView, setPayrollView] = useState<'SLIP' | 'TAX'>('SLIP');
+  const [statement, setStatement] = useState<PayrollAndTaxStatement | null>(() =>
+    user.salary ? computePayrollAndTaxStatement({ employee: user, slipMonth: defaultMonth }) : null
+  );
+  const [loadingStatement, setLoadingStatement] = useState(false);
 
   const [editingShared, setEditingShared] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -104,24 +121,43 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
     setAvatarError(null);
   }, [user]);
 
+  useEffect(() => {
+    if (!user.salary) {
+      setStatement(null);
+      return;
+    }
+    let active = true;
+    const optimistic = computePayrollAndTaxStatement({
+      employee: user,
+      slipMonth,
+    });
+    setStatement(optimistic);
+    setLoadingStatement(true);
+    apiFetch<{ statement: PayrollAndTaxStatement }>(
+      `/api/payroll/statement?month=${encodeURIComponent(slipMonth)}`,
+      token
+    )
+      .then((res) => {
+        if (active && res.statement) {
+          setStatement(res.statement);
+        }
+      })
+      .catch(() => {
+        // Fallback to local engine calculation if endpoint transient error occurs
+      })
+      .finally(() => {
+        if (active) setLoadingStatement(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, slipMonth, user]);
+
   const sal = user.salary;
-  const gross = sal
-    ? sal.basic +
-      sal.hra +
-      sal.conveyance +
-      sal.specialAllowance +
-      (sal.medicalAllowance ?? 0) +
-      (sal.overtimeAllowance ?? 0) +
-      (sal.internetAllowance ?? 0)
-    : 0;
-  const deductions = sal
-    ? sal.pfDeduction +
-      sal.professionalTax +
-      sal.tds +
-      (sal.medicalInsuranceDeduction ?? 0) +
-      (sal.otherDeduction ?? 0)
-    : 0;
-  const netPay = gross - deductions;
+  const activeStatement =
+    statement ||
+    (sal ? computePayrollAndTaxStatement({ employee: user, slipMonth }) : null);
+  const netPay = activeStatement ? activeStatement.payslip.netSalaryPayable : 0;
 
   const branchOptions = Array.from(
     new Set([
@@ -747,48 +783,74 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
           )}
         </div>
 
-        {/* Compensation Breakdown & Salary Slip Download */}
+        {/* Compensation Breakdown, Standard Salary Slip & Income Tax Computation */}
         <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200">
-            <div>
-              <h3 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-teal-600" />
-                Monthly Salary Details & Payslip
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                Visible strictly to you and Company Admin
-              </p>
+          <div className="flex flex-col gap-4 pb-5 border-b border-slate-200">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-teal-600 shrink-0" />
+                  Salary Slip &amp; Income Tax Computation
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  Visible strictly to you and Company Admin · Transparent FY Tax &amp; Payslip Math
+                  {loadingStatement ? ' · Syncing...' : ''}
+                </p>
+              </div>
             </div>
 
-            {sal && (
-              <div className="flex items-center gap-2">
+            {sal && activeStatement && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <input
                   type="month"
+                  aria-label="Select payroll month"
                   value={slipMonth}
                   onChange={(e) => setSlipMonth(e.target.value)}
-                  className="px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+                  className="h-9 w-full px-3 text-xs font-mono border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
                 />
                 <button
                   type="button"
-                  onClick={() => downloadSalarySlipPdf(user, settings, slipMonth)}
-                  className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={() =>
+                    downloadSalarySlipPdf(user, settings, slipMonth, activeStatement)
+                  }
+                  className="h-9 w-full px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
                 >
-                  <Download className="w-4 h-4" />
-                  Download Salary Slip
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>Download Salary Slip</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTaxComputationPdf(user, settings, activeStatement)
+                  }
+                  className="h-9 w-full px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                  <span>Download Tax Sheet</span>
                 </button>
               </div>
             )}
           </div>
 
-          {sal ? (
-            <div className="mt-5 space-y-6">
-              {/* Net Take Home Banner */}
+          {sal && activeStatement ? (
+            <div className="mt-5 space-y-5">
+              {/* Transparent Summary Banner */}
               <div className="p-4 rounded-xl bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <p className="text-xs text-slate-400">Net Monthly Take-Home</p>
+                  <p className="text-xs text-slate-400">
+                    Net Salary Payable ({activeStatement.monthLabel})
+                  </p>
                   <p className="font-display text-2xl font-bold mt-0.5 tabular-nums">
                     {formatCurrency(netPay, sal.currency)}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1 tabular-nums">
+                    Gross {formatCurrency(activeStatement.payslip.totalEarningsA, sal.currency)}{' '}
+                    − PF {formatCurrency(activeStatement.payslip.totalContributionsB, sal.currency)}{' '}
+                    − Taxes &amp; Deductions{' '}
+                    {formatCurrency(activeStatement.payslip.totalTaxesAndDeductionsC, sal.currency)}{' '}
+                    (Monthly TDS{' '}
+                    {formatCurrency(activeStatement.payslip.tds, sal.currency)})
                   </p>
                 </div>
                 <div className="text-xs text-slate-300 space-y-0.5 sm:text-right">
@@ -804,6 +866,17 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
                     {user.aadhaarNumber
                       ? ` · Aadhaar •••• ${user.aadhaarNumber.slice(-4)}`
                       : ''}
+                  </p>
+                  <p className="text-[11px] text-teal-300 font-medium">
+                    {activeStatement.taxComputation.fyLabel} ·{' '}
+                    {activeStatement.taxComputation.regime === 'NEW'
+                      ? 'New Regime (115BAC)'
+                      : 'Old Regime'}{' '}
+                    · Annual Net Tax:{' '}
+                    {formatCurrency(
+                      activeStatement.taxComputation.netTaxPayable19,
+                      sal.currency
+                    )}
                   </p>
                 </div>
               </div>
@@ -862,81 +935,50 @@ export const MyProfileAndPayroll: React.FC<MyProfileAndPayrollProps> = ({
                 </div>
               )}
 
-              {/* Earnings vs Deductions Table */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">
-                    Earnings
-                  </h4>
-                  <div className="space-y-2.5 text-xs">
-                    {(
-                      [
-                        ['Basic Salary', sal.basic],
-                        ['House Rent Allowance (HRA)', sal.hra],
-                        ['Medical Allowance', sal.medicalAllowance ?? 0],
-                        ['Conveyance Allowance', sal.conveyance],
-                        ['Special Allowance', sal.specialAllowance],
-                        ['Overtime (OT) Allowance', sal.overtimeAllowance ?? 0],
-                        ['Internet Allowance', sal.internetAllowance ?? 0],
-                      ] as [string, number][]
-                    ).map(([label, val]) => (
-                      <div
-                        key={label}
-                        className="flex items-center justify-between py-1.5 border-b border-slate-100"
-                      >
-                        <span className="text-slate-600">{label}</span>
-                        <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                          {formatCurrency(val, sal.currency)}
-                        </span>
-                      </div>
-                    ))}
-                    <div className="flex items-center justify-between pt-2 font-semibold text-slate-900">
-                      <span>Gross Earnings</span>
-                      <span className="font-mono tabular-nums">
-                        {formatCurrency(gross, sal.currency)}
-                      </span>
-                    </div>
-                  </div>
+              {/* Statement View Switcher */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-200 pb-3">
+                <div className="grid grid-cols-1 sm:inline-grid sm:grid-cols-2 rounded-lg bg-slate-100 p-1 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setPayrollView('SLIP')}
+                    className={`px-3.5 py-1.5 rounded-md text-xs font-semibold text-center whitespace-nowrap transition-colors cursor-pointer ${
+                      payrollView === 'SLIP'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Salary Slip
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPayrollView('TAX')}
+                    className={`px-3.5 py-1.5 rounded-md text-xs font-semibold text-center whitespace-nowrap transition-colors cursor-pointer ${
+                      payrollView === 'TAX'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Income Tax ({activeStatement.taxComputation.fyLabel})
+                  </button>
                 </div>
-
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">
-                    Deductions
-                  </h4>
-                  <div className="space-y-2.5 text-xs">
-                    {(
-                      [
-                        ['Provident Fund (PF)', sal.pfDeduction],
-                        ['Professional Tax', sal.professionalTax],
-                        ['Income Tax (TDS)', sal.tds],
-                        ['Medical Insurance', sal.medicalInsuranceDeduction ?? 0],
-                        [
-                          sal.otherDeductionNote
-                            ? `Other (${sal.otherDeductionNote})`
-                            : 'Other Deductions',
-                          sal.otherDeduction ?? 0,
-                        ],
-                      ] as [string, number][]
-                    ).map(([label, val]) => (
-                      <div
-                        key={label}
-                        className="flex items-center justify-between py-1.5 border-b border-slate-100"
-                      >
-                        <span className="text-slate-600">{label}</span>
-                        <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                          {formatCurrency(val, sal.currency)}
-                        </span>
-                      </div>
-                    ))}
-                    <div className="flex items-center justify-between pt-2 font-semibold text-red-700">
-                      <span>Total Deductions</span>
-                      <span className="font-mono tabular-nums">
-                        {formatCurrency(deductions, sal.currency)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                <span className="text-xs text-slate-500 whitespace-nowrap">
+                  Days Payable:{' '}
+                  <strong className="font-mono text-slate-800">
+                    {activeStatement.payslip.daysPayable}
+                  </strong>{' '}
+                  / {activeStatement.payslip.totalWorkingDays}
+                </span>
               </div>
+
+              {payrollView === 'SLIP' ? (
+                <SalaryDetailsSlipCard statement={activeStatement} />
+              ) : (
+                <IncomeTaxComputationSheet
+                  employeeName={user.fullName}
+                  panNumber={user.panNumber || sal.panMasked || '—'}
+                  statement={activeStatement}
+                />
+              )}
             </div>
           ) : (
             <p className="text-sm text-slate-500 py-10 text-center">

@@ -2,12 +2,14 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   Building2,
+  Calculator,
   Calendar,
   CheckCircle2,
   Copy,
   Edit3,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   KeyRound,
   MailCheck,
   MapPin,
@@ -33,10 +35,13 @@ import type {
   PrivateEmployee,
   PublicEmployee,
   Role,
+  TaxRegime,
   WorkMode,
 } from '../types';
 import { apiFetch, formatCurrency } from '../lib/api';
-import { BankNameCombobox } from './BankNameComboBox';
+import { computePayrollAndTaxStatement } from '../lib/payrollTaxEngine';
+import { AdminTaxPayrollModal } from './AdminTaxPayrollModal';
+import { BankNameCombobox } from './BankNameCombobox';
 import {
   EmployeeAvatar,
   getGenderEmojiPlaceholder,
@@ -158,7 +163,9 @@ const getTodayIsoLocal = () => {
     internetAllowance: 1000,
     pfDeduction: 6600,
     professionalTax: 200,
-    tds: 5500,
+    tds: 0,
+    taxRegime: 'NEW' as TaxRegime,
+    tdsMode: 'AUTO' as 'AUTO' | 'MANUAL',
     medicalInsuranceDeduction: 1200,
     otherDeduction: 0,
     otherDeductionNote: '',
@@ -166,6 +173,8 @@ const getTodayIsoLocal = () => {
 
   // Edit Employee Profile Modal (Admin-only)
   const [editingEmp, setEditingEmp] = useState<PrivateEmployee | null>(null);
+  // Dedicated Accountant / Admin Tax & Payslip Workspace Modal
+  const [taxPayrollEmp, setTaxPayrollEmp] = useState<PrivateEmployee | null>(null);
 
   // Password Reset Modal & Revealed Passwords Cache (Admin-only)
   const [pwdTarget, setPwdTarget] = useState<PublicEmployee | null>(null);
@@ -283,10 +292,49 @@ const getTodayIsoLocal = () => {
     Number(newEmp.overtimeAllowance || 0) +
     Number(newEmp.internetAllowance || 0);
 
+  const nowForPreview = new Date();
+  const previewSlipMonth = `${nowForPreview.getFullYear()}-${String(
+    nowForPreview.getMonth() + 1
+  ).padStart(2, '0')}`;
+  const newEmpTaxPreview = computePayrollAndTaxStatement({
+    employee: {
+      id: 'preview-new-employee',
+      joiningDate: newEmp.joiningDate || getTodayIsoLocal(),
+      salary: {
+        basic: Number(newEmp.basic || 0),
+        hra: Number(newEmp.hra || 0),
+        medicalAllowance: Number(newEmp.medicalAllowance || 0),
+        conveyance: Number(newEmp.conveyance || 0),
+        specialAllowance: Number(newEmp.specialAllowance || 0),
+        overtimeAllowance: Number(newEmp.overtimeAllowance || 0),
+        internetAllowance: Number(newEmp.internetAllowance || 0),
+        pfDeduction: Number(newEmp.pfDeduction || 0),
+        professionalTax: Number(newEmp.professionalTax || 0),
+        tds: Number(newEmp.tds || 0),
+        medicalInsuranceDeduction: Number(newEmp.medicalInsuranceDeduction || 0),
+        otherDeduction: Number(newEmp.otherDeduction || 0),
+        bankName: newEmp.bankName || '',
+        accountLast4: newEmp.accountNumber.replace(/\s+/g, '').slice(-4),
+        panMasked: newEmp.panNumber || '',
+        uanNumber: newEmp.uanNumber || '',
+        currency: 'INR',
+        taxProfile: {
+          taxRegime: newEmp.taxRegime,
+          tdsMode: newEmp.tdsMode,
+        },
+      },
+    },
+    slipMonth: previewSlipMonth,
+  });
+  const effectiveNewEmpTds =
+    newEmp.tdsMode === 'AUTO'
+      ? newEmpTaxPreview?.payslip.tds ?? 0
+      : Number(newEmp.tds || 0);
+
   const newEmpDeductions =
     Number(newEmp.pfDeduction || 0) +
     Number(newEmp.professionalTax || 0) +
-    Number(newEmp.tds || 0) +
+    effectiveNewEmpTds +
     Number(newEmp.medicalInsuranceDeduction || 0) +
     Number(newEmp.otherDeduction || 0);
 
@@ -432,7 +480,7 @@ const getTodayIsoLocal = () => {
             internetAllowance: Number(newEmp.internetAllowance) || 0,
             pfDeduction: Number(newEmp.pfDeduction) || 0,
             professionalTax: Number(newEmp.professionalTax) || 0,
-            tds: Number(newEmp.tds) || 0,
+            tds: effectiveNewEmpTds,
             medicalInsuranceDeduction: Number(newEmp.medicalInsuranceDeduction) || 0,
             otherDeduction: Number(newEmp.otherDeduction) || 0,
             otherDeductionNote: newEmp.otherDeductionNote.trim(),
@@ -445,6 +493,10 @@ const getTodayIsoLocal = () => {
             bankBranch: newEmp.bankBranch.trim(),
             accountType: newEmp.accountType,
             upiId: newEmp.upiId.trim(),
+            taxProfile: {
+              taxRegime: newEmp.taxRegime,
+              tdsMode: newEmp.tdsMode,
+            },
           },
         }),
       });
@@ -476,6 +528,9 @@ const getTodayIsoLocal = () => {
         accountType: 'SALARY',
         upiId: '',
         overtimeAllowance: 0,
+        tds: 0,
+        taxRegime: 'NEW',
+        tdsMode: 'AUTO',
         otherDeduction: 0,
         otherDeductionNote: '',
       });
@@ -505,6 +560,25 @@ const getTodayIsoLocal = () => {
       setFeedback({
         type: 'err',
         text: err instanceof Error ? err.message : 'Could not load employee.',
+      });
+    }
+  };
+
+  const openTaxPayrollModal = async (empId: string) => {
+    setFeedback(null);
+    try {
+      const res = await apiFetch<{ employee: PrivateEmployee }>(
+        `/api/employees/${empId}`,
+        token
+      );
+      setTaxPayrollEmp(res.employee);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Could not load employee tax and payroll details.',
       });
     }
   };
@@ -1132,6 +1206,15 @@ const getTodayIsoLocal = () => {
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openTaxPayrollModal(emp.id)}
+                          className="px-2.5 py-1.5 rounded-md border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                          title="Edit Income Tax Computation, Chapter VI-A, Attendance Days & Salary Slip"
+                        >
+                          <Calculator className="w-3.5 h-3.5" />
+                          Tax &amp; Slip
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditEmployee(emp.id)}
@@ -2744,13 +2827,53 @@ const getTodayIsoLocal = () => {
 
                 {/* Salary Structure: Deductions */}
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
-                      Monthly Deductions (INR)
+                      Monthly Deductions &amp; Standard Tax Regime (INR)
                     </h4>
                     <span className="font-mono text-xs font-bold text-red-700 tabular-nums">
                       Total Deductions: {formatCurrency(newEmpDeductions, 'INR')}
                     </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs p-3 rounded-lg bg-white border border-slate-200">
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Income Tax Regime
+                      </label>
+                      <select
+                        value={newEmp.taxRegime}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            taxRegime: e.target.value as TaxRegime,
+                          })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="NEW">New Regime (u/s 115BAC · Std Ded ₹75,000)</option>
+                        <option value="OLD">Old Regime (Std Ded ₹50,000 + Sec 10/VI-A)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        Monthly TDS Mode
+                      </label>
+                      <select
+                        value={newEmp.tdsMode}
+                        onChange={(e) =>
+                          setNewEmp({
+                            ...newEmp,
+                            tdsMode: e.target.value as 'AUTO' | 'MANUAL',
+                          })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="AUTO">
+                          Auto-Calculated from Income Tax Computation
+                        </option>
+                        <option value="MANUAL">Manual Monthly Override</option>
+                      </select>
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                     <div>
@@ -2789,16 +2912,20 @@ const getTodayIsoLocal = () => {
                     </div>
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">
-                        Income Tax (TDS)
+                        Income Tax (TDS){' '}
+                        <span className="text-[10px] font-normal text-teal-700">
+                          {newEmp.tdsMode === 'AUTO' ? '(Auto Slab)' : '(Manual)'}
+                        </span>
                       </label>
                       <input
                         type="number"
                         min={0}
-                        value={newEmp.tds}
+                        disabled={newEmp.tdsMode === 'AUTO'}
+                        value={effectiveNewEmpTds}
                         onChange={(e) =>
                           setNewEmp({ ...newEmp, tds: Number(e.target.value) })
                         }
-                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white"
+                        className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 disabled:text-slate-700"
                       />
                     </div>
                     <div>
@@ -3019,12 +3146,15 @@ const getTodayIsoLocal = () => {
 
                   <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-2">
                     <h4 className="font-semibold text-slate-700 uppercase tracking-wider text-[11px] pb-2 border-b border-slate-100">
-                      Deductions Breakdown
+                      Deductions &amp; Standard Tax ({newEmp.taxRegime === 'NEW' ? 'New Regime' : 'Old Regime'})
                     </h4>
                     {[
                       ['Provident Fund (PF)', newEmp.pfDeduction],
                       ['Professional Tax', newEmp.professionalTax],
-                      ['Income Tax (TDS)', newEmp.tds],
+                      [
+                        `Income Tax (TDS · ${newEmp.tdsMode === 'AUTO' ? 'Auto' : 'Manual'})`,
+                        effectiveNewEmpTds,
+                      ],
                       ['Medical Insurance Deduction', newEmp.medicalInsuranceDeduction],
                       [
                         newEmp.otherDeductionNote.trim()
@@ -3049,6 +3179,16 @@ const getTodayIsoLocal = () => {
                         {formatCurrency(newEmpDeductions, 'INR')}
                       </span>
                     </div>
+                    <p className="text-[11px] text-slate-500 pt-1">
+                      Annual Net Tax Payable:{' '}
+                      <span className="font-mono font-semibold text-slate-800">
+                        {formatCurrency(
+                          newEmpTaxPreview?.taxComputation.netTaxPayable19 ?? 0,
+                          'INR'
+                        )}
+                      </span>{' '}
+                      (after Sec 87A rebate &amp; 4% cess)
+                    </p>
                   </div>
                 </div>
 
@@ -3129,22 +3269,36 @@ const getTodayIsoLocal = () => {
             onSubmit={handleSaveEditEmployee}
             className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 my-8 max-h-[90vh] overflow-y-auto"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-mono text-teal-600">
                   Editing {editingEmp.employeeCode}
                 </p>
                 <h3 className="font-display text-lg font-bold text-slate-900">
-                  Edit Employee Profile & Salary
+                  Edit Employee Profile &amp; Salary
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setEditingEmp(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = editingEmp;
+                    setEditingEmp(null);
+                    setTaxPayrollEmp(target);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Open Tax &amp; Slip Sheet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingEmp(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Profile Picture & Demographics (Admin Editable) */}
@@ -4172,6 +4326,21 @@ const getTodayIsoLocal = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Admin / Accountant Standard Income Tax & Salary Slip Workspace */}
+      {taxPayrollEmp && (
+        <AdminTaxPayrollModal
+          token={token}
+          employee={taxPayrollEmp}
+          settings={settings}
+          onClose={() => setTaxPayrollEmp(null)}
+          onSaved={(msg) => {
+            setTaxPayrollEmp(null);
+            setFeedback({ type: 'ok', text: msg });
+            onRefresh();
+          }}
+        />
       )}
     </div>
   );

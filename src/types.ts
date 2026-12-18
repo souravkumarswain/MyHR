@@ -24,6 +24,51 @@ export type TodayPresenceStatus =
 
 export type Gender = 'MALE' | 'FEMALE' | 'OTHER' | 'PREFER_NOT_TO_SAY';
 
+export type TaxRegime = 'NEW' | 'OLD';
+
+export type TaxSeniority = 'GENERAL' | 'SENIOR' | 'SUPER_SENIOR';
+
+export interface MonthlyAttendanceOverride {
+  totalWorkingDays?: number;
+  lopDays?: number;
+}
+
+export interface TaxProfile {
+  taxRegime?: TaxRegime;
+  seniority?: TaxSeniority;
+  tdsMode?: 'AUTO' | 'MANUAL';
+  annualBonusOrArrears?: number;
+  perquisites17_2?: number;
+  profitsInLieu17_3?: number;
+  otherEmployerSalary1_e?: number;
+  otherEmployerTdsPaid?: number;
+  sec10_5_lta?: number;
+  sec10_10_gratuity?: number;
+  sec10_10A_pension?: number;
+  sec10_10AA_leaveEncashment?: number;
+  sec10_13A_hra?: number;
+  sec10_other?: number;
+  sec19_entertainmentAllowance?: number;
+  sec19_professionalTax?: number | null;
+  otherIncomeHouseProperty7_a?: number;
+  otherIncomeOtherSources7_b?: number;
+  chap6A_123_licPfPpf?: number;
+  chap6A_123_pensionFund?: number;
+  chap6A_124_npsTaxpayer?: number;
+  chap6A_124_npsNotified1B?: number;
+  chap6A_124_npsEmployer?: number;
+  chap6A_126_healthInsurance?: number;
+  chap6A_129_higherEduLoan?: number;
+  chap6A_133_donationsGross?: number;
+  chap6A_133_donationsQualifying?: number;
+  chap6A_133_donationsDeductible?: number;
+  chap6A_153_savingsInterest?: number;
+  chap6A_otherProvision?: number;
+  reliefSec89?: number;
+  monthlyTdsOverrides?: Record<string, number>;
+  monthlyAttendanceOverrides?: Record<string, MonthlyAttendanceOverride>;
+}
+
 export interface SalaryStructure {
   basic: number;
   hra: number;
@@ -49,6 +94,7 @@ export interface SalaryStructure {
   panMasked: string;
   uanNumber: string;
   currency: string;
+  taxProfile?: TaxProfile;
 }
 
 export interface LeaveAllocation {
