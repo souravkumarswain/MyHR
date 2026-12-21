@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   CalendarDays,
@@ -86,6 +86,35 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
   const [activeMobileKpi, setActiveMobileKpi] = useState<
     'team' | 'leave' | 'wfh' | 'requests' | null
   >(null);
+  const [activeQuickAction, setActiveQuickAction] = useState<
+    'leave' | 'wfh' | 'payroll' | null
+  >(null);
+  const quickActionsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const clearIfOutside = (event: PointerEvent) => {
+      if (
+        quickActionsRef.current &&
+        !quickActionsRef.current.contains(event.target as Node)
+      ) {
+        setActiveQuickAction(null);
+        const activeEl = document.activeElement;
+        if (
+          activeEl instanceof HTMLElement &&
+          quickActionsRef.current.contains(activeEl)
+        ) {
+          activeEl.blur();
+        }
+      }
+    };
+
+    document.addEventListener('pointerdown', clearIfOutside);
+    document.addEventListener('pointerup', clearIfOutside);
+    return () => {
+      document.removeEventListener('pointerdown', clearIfOutside);
+      document.removeEventListener('pointerup', clearIfOutside);
+    };
+  }, []);
 
   const casualRemaining = Math.max(0, leaveBalance.casualTotal - leaveBalance.casualUsed);
   const sickRemaining = Math.max(0, leaveBalance.sickTotal - leaveBalance.sickUsed);
@@ -166,28 +195,47 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
             Welcome back, {user.fullName.split(' ')[0]}
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onNavigate('attendance', 'leaves')}
-            className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Apply Leave
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('attendance', 'wfh')}
-            className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Raise WFH Request
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('payroll')}
-            className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            View Salary Slip
-          </button>
+        <div ref={quickActionsRef} className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              {
+                id: 'leave',
+                label: 'Apply Leave',
+                onTrigger: () => onNavigate('attendance', 'leaves'),
+              },
+              {
+                id: 'wfh',
+                label: 'Raise WFH Request',
+                onTrigger: () => onNavigate('attendance', 'wfh'),
+              },
+              {
+                id: 'payroll',
+                label: 'View Salary Slip',
+                onTrigger: () => onNavigate('payroll'),
+              },
+            ] as const
+          ).map(({ id, label, onTrigger }) => {
+            const isHighlighted = activeQuickAction === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onPointerDown={() => setActiveQuickAction(id)}
+                onPointerCancel={() => setActiveQuickAction(null)}
+                onClick={() => {
+                  setActiveQuickAction(id);
+                  onTrigger();
+                }}
+                className={`px-3.5 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/20 ${
+                  isHighlighted
+                    ? 'border-slate-900 bg-slate-900 text-white'
+                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
