@@ -302,6 +302,8 @@ export default function App() {
     );
   }
 
+  const isHrOrAdmin = user.role === 'ADMIN' || user.role === 'HR';
+
   const navItems: {
     id: NavSection;
     label: string;
@@ -315,7 +317,9 @@ export default function App() {
     { id: 'expense', label: 'Expense', icon: Receipt },
     { id: 'performance', label: 'Performance', icon: Target },
     { id: 'engagement', label: 'Engagement', icon: HeartHandshake },
-    { id: 'asset', label: 'Asset', icon: Laptop },
+    ...(isHrOrAdmin
+      ? [{ id: 'asset' as NavSection, label: 'Asset', icon: Laptop }]
+      : []),
     { id: 'helpdesk', label: 'Helpdesk', icon: LifeBuoy },
     ...(user.role === 'ADMIN'
       ? [{ id: 'admin' as NavSection, label: 'Admin Console', icon: Shield }]
@@ -368,7 +372,7 @@ export default function App() {
       );
     }
 
-    if (sectionId === 'recruitment' && recruitmentBadgeCount > 0) {
+    if (sectionId === 'recruitment' && isHrOrAdmin && recruitmentBadgeCount > 0) {
       return (
         <span
           className={`ml-auto min-w-[20px] h-5 px-1.5 rounded-md text-[10px] font-mono font-bold tabular-nums inline-flex items-center justify-center shrink-0 ${
@@ -721,7 +725,7 @@ export default function App() {
             />
           )}
 
-          {activeNav === 'asset' && (
+          {activeNav === 'asset' && isHrOrAdmin && (
             <AssetView
               token={token}
               user={user}

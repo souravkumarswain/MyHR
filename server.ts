@@ -909,9 +909,11 @@ async function startServer() {
       : db.tickets.filter(
           (t) => t.employeeId === user.id && t.status !== 'RESOLVED'
         ).length;
-    const pendingRecruitmentCount = db.candidates.filter(
-      (c) => c.stage !== 'HIRED' && c.stage !== 'REJECTED'
-    ).length;
+    const pendingRecruitmentCount = canReview
+      ? db.candidates.filter(
+          (c) => c.stage !== 'HIRED' && c.stage !== 'REJECTED'
+        ).length
+      : 0;
 
     const upcomingHolidays = db.holidays
       .filter((h) => h.date >= todayStr)
@@ -2934,11 +2936,13 @@ async function startServer() {
   // ==================== RECRUITMENT ====================
   app.get('/api/recruitment', requireAuth, (req: AuthedRequest, res) => {
     const db = req.company!;
+    const role = req.currentUser!.role;
+    const isHrOrAdmin = role === 'ADMIN' || role === 'HR';
     res.json({
       jobs: [...db.jobs].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-      candidates: [...db.candidates].sort((a, b) =>
-        b.appliedAt.localeCompare(a.appliedAt)
-      ),
+      candidates: isHrOrAdmin
+        ? [...db.candidates].sort((a, b) => b.appliedAt.localeCompare(a.appliedAt))
+        : [],
     });
   });
 
@@ -3381,14 +3385,9 @@ async function startServer() {
   });
 
   // ==================== ASSET MANAGEMENT ====================
-  app.get('/api/assets', requireAuth, (req: AuthedRequest, res) => {
+  app.get('/api/assets', requireAuth, requireHrOrAdmin, (req: AuthedRequest, res) => {
     const db = req.company!;
-    const user = req.currentUser!;
-    const canSeeAll = user.role === 'ADMIN' || user.role === 'HR';
-    const assets = canSeeAll
-      ? db.assets
-      : db.assets.filter((a) => a.assignedToId === user.id || a.status === 'AVAILABLE');
-    res.json({ assets });
+    res.json({ assets: db.assets });
   });
 
   app.post(

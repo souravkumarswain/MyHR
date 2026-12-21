@@ -203,10 +203,12 @@ export const RecruitmentView: React.FC<RecruitmentViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
-            Recruitment & Hiring Pipeline
+            {canManage ? 'Recruitment & Hiring Pipeline' : 'Open Job Requisitions'}
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Open job requisitions, interview stages, and active candidate funnel.
+            {canManage
+              ? 'Open job requisitions, interview stages, and active candidate funnel.'
+              : 'Explore current open roles across company departments.'}
           </p>
         </div>
 
@@ -453,64 +455,64 @@ export const RecruitmentView: React.FC<RecruitmentViewProps> = ({
         )}
       </div>
 
-      {/* Candidate Pipeline */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Candidate Pipeline ({filteredCandidates.length})
-          </h2>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(['ALL', ...STAGES] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setStageFilter(st)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
-                  stageFilter === st
-                    ? 'bg-[#081116] text-white border-[#081116]'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {st}
-              </button>
-            ))}
+      {/* Candidate Pipeline (HR & Admin only) */}
+      {canManage && (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Candidate Pipeline ({filteredCandidates.length})
+            </h2>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['ALL', ...STAGES] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStageFilter(st)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                    stageFilter === st
+                      ? 'bg-[#081116] text-white border-[#081116]'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                <th className="py-3 px-4 font-semibold">Candidate</th>
-                <th className="py-3 px-4 font-semibold">Target Role</th>
-                <th className="py-3 px-4 font-semibold">Experience</th>
-                <th className="py-3 px-4 font-semibold">Notes</th>
-                <th className="py-3 px-4 font-semibold">Stage</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredCandidates.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-slate-500">
-                    No candidates match this pipeline stage.
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <th className="py-3 px-4 font-semibold">Candidate</th>
+                  <th className="py-3 px-4 font-semibold">Target Role</th>
+                  <th className="py-3 px-4 font-semibold">Experience</th>
+                  <th className="py-3 px-4 font-semibold">Notes</th>
+                  <th className="py-3 px-4 font-semibold">Stage</th>
                 </tr>
-              ) : (
-                filteredCandidates.map((cand) => (
-                  <tr key={cand.id} className="hover:bg-slate-50/70">
-                    <td className="py-3 px-4">
-                      <p className="font-semibold text-slate-900">{cand.fullName}</p>
-                      <p className="text-[11px] text-slate-500">{cand.email}</p>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredCandidates.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-slate-500">
+                      No candidates match this pipeline stage.
                     </td>
-                    <td className="py-3 px-4 text-slate-800">{cand.jobTitle}</td>
-                    <td className="py-3 px-4 font-mono tabular-nums text-slate-700">
-                      {cand.experienceYears} yrs
-                    </td>
-                    <td className="py-3 px-4 text-slate-600 max-w-xs">
-                      {cand.notes || '—'}
-                    </td>
-                    <td className="py-3 px-4">
-                      {canManage ? (
+                  </tr>
+                ) : (
+                  filteredCandidates.map((cand) => (
+                    <tr key={cand.id} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-4">
+                        <p className="font-semibold text-slate-900">{cand.fullName}</p>
+                        <p className="text-[11px] text-slate-500">{cand.email}</p>
+                      </td>
+                      <td className="py-3 px-4 text-slate-800">{cand.jobTitle}</td>
+                      <td className="py-3 px-4 font-mono tabular-nums text-slate-700">
+                        {cand.experienceYears} yrs
+                      </td>
+                      <td className="py-3 px-4 text-slate-600 max-w-xs">
+                        {cand.notes || '—'}
+                      </td>
+                      <td className="py-3 px-4">
                         <select
                           value={cand.stage}
                           onChange={(e) =>
@@ -526,23 +528,15 @@ export const RecruitmentView: React.FC<RecruitmentViewProps> = ({
                             </option>
                           ))}
                         </select>
-                      ) : (
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded border text-[11px] font-semibold ${
-                            STAGE_STYLE[cand.stage]
-                          }`}
-                        >
-                          {cand.stage}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };
