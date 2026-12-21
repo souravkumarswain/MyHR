@@ -154,6 +154,18 @@ export interface OfficeSettings {
   companyCode?: string;
   companyName: string;
   tagline: string;
+  legalName?: string;
+  companyType?: string;
+  industry?: string;
+  foundedYear?: string;
+  website?: string;
+  supportEmail?: string;
+  contactPhone?: string;
+  cinNumber?: string;
+  gstNumber?: string;
+  companyPanNumber?: string;
+  tanNumber?: string;
+  aboutCompany?: string;
   headquartersName: string;
   address: string;
   latitude: number;

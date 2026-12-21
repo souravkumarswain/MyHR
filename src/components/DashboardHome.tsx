@@ -31,6 +31,7 @@ export type NavSection =
   | 'engagement'
   | 'asset'
   | 'helpdesk'
+  | 'company'
   | 'admin';
 
 interface DashboardHomeProps {

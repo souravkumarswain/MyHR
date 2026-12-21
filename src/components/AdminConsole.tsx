@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Building2,
@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Globe,
   KeyRound,
   MailCheck,
   MapPin,
@@ -59,8 +60,19 @@ interface AdminConsoleProps {
   holidays: Holiday[];
   announcements: Announcement[];
   settings: OfficeSettings;
+  initialFocusSection?: string;
   onRefresh: () => void;
 }
+
+const WEEKDAY_OPTIONS = [
+  { day: 1, short: 'Mon' },
+  { day: 2, short: 'Tue' },
+  { day: 3, short: 'Wed' },
+  { day: 4, short: 'Thu' },
+  { day: 5, short: 'Fri' },
+  { day: 6, short: 'Sat' },
+  { day: 0, short: 'Sun' },
+];
 
 export const AdminConsole: React.FC<AdminConsoleProps> = ({
   token,
@@ -72,6 +84,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   holidays,
   announcements,
   settings,
+  initialFocusSection,
   onRefresh,
 }) => {
   const [feedback, setFeedback] = useState<{
@@ -79,8 +92,26 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     text: string;
   } | null>(null);
 
-  // Office Geofence & Shift Form
+  const companyDetailsSectionRef = useRef<HTMLFormElement | null>(null);
+
+  // Company Details & Corporate Profile Form
   const [companyName, setCompanyName] = useState(settings.companyName);
+  const [tagline, setTagline] = useState(settings.tagline || '');
+  const [legalName, setLegalName] = useState(settings.legalName || '');
+  const [companyType, setCompanyType] = useState(settings.companyType || 'Private Limited');
+  const [industry, setIndustry] = useState(settings.industry || '');
+  const [foundedYear, setFoundedYear] = useState(settings.foundedYear || '');
+  const [website, setWebsite] = useState(settings.website || '');
+  const [supportEmail, setSupportEmail] = useState(settings.supportEmail || '');
+  const [contactPhone, setContactPhone] = useState(settings.contactPhone || '');
+  const [cinNumber, setCinNumber] = useState(settings.cinNumber || '');
+  const [gstNumber, setGstNumber] = useState(settings.gstNumber || '');
+  const [companyPanNumber, setCompanyPanNumber] = useState(settings.companyPanNumber || '');
+  const [tanNumber, setTanNumber] = useState(settings.tanNumber || '');
+  const [aboutCompany, setAboutCompany] = useState(settings.aboutCompany || '');
+  const [savingCompanyDetails, setSavingCompanyDetails] = useState(false);
+
+  // Office Geofence & Shift Form
   const [hqName, setHqName] = useState(settings.headquartersName);
   const [hqAddress, setHqAddress] = useState(settings.address);
   const [lat, setLat] = useState(String(settings.latitude));
@@ -89,6 +120,50 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [shiftStart, setShiftStart] = useState(settings.shiftStartTime);
   const [lateCutoff, setLateCutoff] = useState(settings.lateCutoffTime);
   const [shiftEnd, setShiftEnd] = useState(settings.shiftEndTime);
+  const [workingDays, setWorkingDays] = useState<number[]>(
+    Array.isArray(settings.workingDays) && settings.workingDays.length > 0
+      ? settings.workingDays
+      : [1, 2, 3, 4, 5]
+  );
+
+  useEffect(() => {
+    setCompanyName(settings.companyName);
+    setTagline(settings.tagline || '');
+    setLegalName(settings.legalName || '');
+    setCompanyType(settings.companyType || 'Private Limited');
+    setIndustry(settings.industry || '');
+    setFoundedYear(settings.foundedYear || '');
+    setWebsite(settings.website || '');
+    setSupportEmail(settings.supportEmail || '');
+    setContactPhone(settings.contactPhone || '');
+    setCinNumber(settings.cinNumber || '');
+    setGstNumber(settings.gstNumber || '');
+    setCompanyPanNumber(settings.companyPanNumber || '');
+    setTanNumber(settings.tanNumber || '');
+    setAboutCompany(settings.aboutCompany || '');
+    setHqName(settings.headquartersName);
+    setHqAddress(settings.address);
+    setLat(String(settings.latitude));
+    setLng(String(settings.longitude));
+    setRadiusMeters(settings.radiusMeters);
+    setShiftStart(settings.shiftStartTime);
+    setLateCutoff(settings.lateCutoffTime);
+    setShiftEnd(settings.shiftEndTime);
+    setWorkingDays(
+      Array.isArray(settings.workingDays) && settings.workingDays.length > 0
+        ? settings.workingDays
+        : [1, 2, 3, 4, 5]
+    );
+  }, [settings]);
+
+  useEffect(() => {
+    if (initialFocusSection === 'company' && companyDetailsSectionRef.current) {
+      companyDetailsSectionRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }
+  }, [initialFocusSection]);
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const AADHAAR_REGEX = /^\d{12}$/;
@@ -252,6 +327,59 @@ const getTodayIsoLocal = () => {
     );
   };
 
+  const handleSaveCompanyDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!companyName.trim()) {
+      setFeedback({ type: 'err', text: 'Company display name is required.' });
+      return;
+    }
+    setFeedback(null);
+    setSavingCompanyDetails(true);
+    try {
+      await apiFetch('/api/admin/settings', token, {
+        method: 'PUT',
+        body: JSON.stringify({
+          companyName,
+          tagline,
+          legalName,
+          companyType,
+          industry,
+          foundedYear,
+          website,
+          supportEmail,
+          contactPhone,
+          cinNumber,
+          gstNumber,
+          companyPanNumber,
+          tanNumber,
+          aboutCompany,
+        }),
+      });
+      setFeedback({
+        type: 'ok',
+        text: 'Company details updated and published to the employee Company Details tab.',
+      });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save company details.',
+      });
+    } finally {
+      setSavingCompanyDetails(false);
+    }
+  };
+
+  const toggleWorkingDay = (day: number) => {
+    setWorkingDays((prev) => {
+      if (prev.includes(day)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((d) => d !== day);
+      }
+      return [...prev, day].sort((a, b) => a - b);
+    });
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
@@ -268,6 +396,7 @@ const getTodayIsoLocal = () => {
           shiftStartTime: shiftStart,
           lateCutoffTime: lateCutoff,
           shiftEndTime: shiftEnd,
+          workingDays,
         }),
       });
       setFeedback({
@@ -1255,6 +1384,230 @@ const getTodayIsoLocal = () => {
         </div>
       </div>
 
+      {/* Company Details & Corporate Profile (Visible to All Employees) */}
+      <form
+        ref={companyDetailsSectionRef}
+        onSubmit={handleSaveCompanyDetails}
+        className="bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Globe className="w-4 h-4 text-teal-600" />
+              Company Details &amp; Corporate Profile
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Information saved here appears in the sidebar Company Details tab for every employee in this workspace.
+            </p>
+          </div>
+          <span className="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-mono font-semibold self-start sm:self-auto">
+            Code: {settings.companyCode || 'MYHR'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Company Display Name *
+            </label>
+            <input
+              type="text"
+              required
+              value={companyName}
+              onChange={(e) => setCompanyName(e.target.value)}
+              placeholder="e.g., Channel Soft Pvt. Ltd"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Registered Legal Name
+            </label>
+            <input
+              type="text"
+              value={legalName}
+              onChange={(e) => setLegalName(e.target.value)}
+              placeholder="e.g., Channel Soft Private Limited"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Tagline
+            </label>
+            <input
+              type="text"
+              value={tagline}
+              onChange={(e) => setTagline(e.target.value)}
+              placeholder="Short motto or value proposition"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Entity Type
+            </label>
+            <select
+              value={companyType}
+              onChange={(e) => setCompanyType(e.target.value)}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="Private Limited">Private Limited</option>
+              <option value="Public Limited">Public Limited</option>
+              <option value="LLP">Limited Liability Partnership (LLP)</option>
+              <option value="Partnership">Partnership Firm</option>
+              <option value="Proprietorship">Sole Proprietorship</option>
+              <option value="Non-Profit">Non-Profit / Section 8</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Industry Sector
+            </label>
+            <input
+              type="text"
+              value={industry}
+              onChange={(e) => setIndustry(e.target.value)}
+              placeholder="e.g., Software & IT Services"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Founded Year
+            </label>
+            <input
+              type="text"
+              maxLength={10}
+              value={foundedYear}
+              onChange={(e) => setFoundedYear(e.target.value)}
+              placeholder="e.g., 2021"
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Official Website
+            </label>
+            <input
+              type="text"
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+              placeholder="https://company.com"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              HR / Official Support Email
+            </label>
+            <input
+              type="email"
+              value={supportEmail}
+              onChange={(e) => setSupportEmail(e.target.value)}
+              placeholder="hr@company.com"
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Corporate Contact Phone
+            </label>
+            <input
+              type="text"
+              value={contactPhone}
+              onChange={(e) => setContactPhone(e.target.value)}
+              placeholder="+91 80 4123 9000"
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+            />
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-slate-100">
+          <p className="text-xs font-semibold text-slate-800 mb-3">
+            Statutory &amp; Tax Identifiers
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                Company PAN
+              </label>
+              <input
+                type="text"
+                value={companyPanNumber}
+                onChange={(e) => setCompanyPanNumber(e.target.value.toUpperCase())}
+                placeholder="AABCM1234F"
+                className="w-full px-3 py-2 text-xs font-mono uppercase border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                TAN (TDS Account)
+              </label>
+              <input
+                type="text"
+                value={tanNumber}
+                onChange={(e) => setTanNumber(e.target.value.toUpperCase())}
+                placeholder="BLRM12345E"
+                className="w-full px-3 py-2 text-xs font-mono uppercase border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                GSTIN
+              </label>
+              <input
+                type="text"
+                value={gstNumber}
+                onChange={(e) => setGstNumber(e.target.value.toUpperCase())}
+                placeholder="29AABCM1234F1Z5"
+                className="w-full px-3 py-2 text-xs font-mono uppercase border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                CIN / Registration ID
+              </label>
+              <input
+                type="text"
+                value={cinNumber}
+                onChange={(e) => setCinNumber(e.target.value.toUpperCase())}
+                placeholder="U72900KA2021PTC..."
+                className="w-full px-3 py-2 text-xs font-mono uppercase border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-700 mb-1">
+            About Company (Overview for Employees)
+          </label>
+          <textarea
+            rows={3}
+            maxLength={800}
+            value={aboutCompany}
+            onChange={(e) => setAboutCompany(e.target.value)}
+            placeholder="Describe your company's mission, core business, and employee culture..."
+            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+          />
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={savingCompanyDetails}
+            className="px-5 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            {savingCompanyDetails ? 'Saving...' : 'Save Company Details'}
+          </button>
+        </div>
+      </form>
+
       {/* Office Premises Geofence & Company Announcements */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <form
@@ -1416,6 +1769,31 @@ const getTodayIsoLocal = () => {
                 onChange={(e) => setShiftEnd(e.target.value)}
                 className="w-full px-2.5 py-2 text-xs font-mono border border-slate-300 rounded-lg"
               />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              Working Days
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAY_OPTIONS.map((w) => {
+                const selected = workingDays.includes(w.day);
+                return (
+                  <button
+                    key={w.day}
+                    type="button"
+                    onClick={() => toggleWorkingDay(w.day)}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-teal-600 border-teal-600 text-white'
+                        : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {w.short}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

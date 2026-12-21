@@ -3,6 +3,7 @@ import {
   Briefcase,
   Building2,
   CalendarCheck,
+  ChevronRight,
   CreditCard,
   HeartHandshake,
   Home,
@@ -37,6 +38,7 @@ import { AttendanceAndRequests } from './components/AttendanceAndRequests';
 import { DirectoryAndStructure } from './components/DirectoryAndStructure';
 import { MyProfileAndPayroll } from './components/MyProfileAndPayroll';
 import { AdminConsole } from './components/AdminConsole';
+import { CompanyDetailsView } from './components/CompanyDetailsView';
 import { BrandLogo } from './components/BrandLogo';
 import { EmployeeAvatar } from './components/EmployeeAvatar';
 import {
@@ -288,6 +290,7 @@ export default function App() {
     engagement: 'Employee Engagement',
     asset: 'Asset Management',
     helpdesk: 'HR & IT Helpdesk',
+    company: 'Company Details',
     admin: 'Admin Control Center',
   };
 
@@ -360,15 +363,45 @@ export default function App() {
         </nav>
 
         <div className="p-4 border-t border-slate-800/80 space-y-3">
-          <div className="px-3 py-2.5 rounded-lg bg-slate-900/90 text-xs">
-            <p className="text-slate-400 flex items-center gap-1.5">
-              <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="truncate">{settings.companyName}</span>
-            </p>
-            <p className="text-[11px] text-slate-500 mt-1 truncate">
+          <button
+            type="button"
+            onClick={() => handleNavigate('company')}
+            className={`w-full text-left px-3 py-2.5 rounded-lg text-xs transition-colors border cursor-pointer group ${
+              activeNav === 'company'
+                ? 'bg-teal-600/20 border-teal-500/60 text-white'
+                : 'bg-slate-900/90 hover:bg-slate-800/90 border-slate-800/80 text-slate-300'
+            }`}
+            title="View Company Details"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p
+                className={`flex items-center gap-1.5 min-w-0 font-semibold ${
+                  activeNav === 'company'
+                    ? 'text-white'
+                    : 'text-slate-200 group-hover:text-white'
+                }`}
+              >
+                <Building2
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    activeNav === 'company' ? 'text-teal-400' : 'text-slate-400'
+                  }`}
+                />
+                <span className="truncate">{settings.companyName}</span>
+              </p>
+              <ChevronRight
+                className={`w-3.5 h-3.5 shrink-0 transition-transform group-hover:translate-x-0.5 ${
+                  activeNav === 'company' ? 'text-teal-300' : 'text-slate-500'
+                }`}
+              />
+            </div>
+            <p
+              className={`text-[11px] mt-1 truncate ${
+                activeNav === 'company' ? 'text-teal-200/90' : 'text-slate-500'
+              }`}
+            >
               {settings.headquartersName}
             </p>
-          </div>
+          </button>
           <button
             type="button"
             onClick={handleSignOut}
@@ -419,7 +452,27 @@ export default function App() {
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-800">
+            <div className="p-4 border-t border-slate-800 space-y-3">
+              <button
+                type="button"
+                onClick={() => handleNavigate('company')}
+                className={`w-full text-left px-3 py-2.5 rounded-lg text-xs transition-colors border cursor-pointer ${
+                  activeNav === 'company'
+                    ? 'bg-teal-600/20 border-teal-500/60 text-white'
+                    : 'bg-slate-900/90 hover:bg-slate-800/90 border-slate-800/80 text-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 min-w-0 font-semibold text-slate-200">
+                    <Building2 className="w-3.5 h-3.5 shrink-0 text-teal-400" />
+                    <span className="truncate">{settings.companyName}</span>
+                  </p>
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-500" />
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1 truncate">
+                  {settings.headquartersName}
+                </p>
+              </button>
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -447,9 +500,14 @@ export default function App() {
               <Menu className="w-4 h-4" />
             </button>
             <div className="flex items-center gap-2 text-xs text-slate-500 truncate">
-              <span className="font-medium text-slate-900 truncate">
+              <button
+                type="button"
+                onClick={() => handleNavigate('company')}
+                className="font-medium text-slate-900 hover:text-teal-700 truncate cursor-pointer"
+                title="View Company Details"
+              >
                 {settings.companyName}
-              </span>
+              </button>
               <span aria-hidden="true">/</span>
               <span className="truncate">{sectionTitleMap[activeNav]}</span>
             </div>
@@ -569,6 +627,21 @@ export default function App() {
             <HelpdeskView token={token} user={user} />
           )}
 
+          {activeNav === 'company' && (
+            <CompanyDetailsView
+              user={user}
+              settings={settings}
+              branches={branches}
+              departments={departments}
+              employees={employees}
+              onEditInAdmin={
+                user.role === 'ADMIN'
+                  ? () => handleNavigate('admin', 'company')
+                  : undefined
+              }
+            />
+          )}
+
           {activeNav === 'admin' && user.role === 'ADMIN' && (
             <AdminConsole
               token={token}
@@ -580,6 +653,7 @@ export default function App() {
               holidays={holidays}
               announcements={announcements}
               settings={settings}
+              initialFocusSection={subTabHint}
               onRefresh={() => loadWorkspace(token)}
             />
           )}

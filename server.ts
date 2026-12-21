@@ -2442,13 +2442,52 @@ async function startServer() {
     }
   );
 
-  // ADMIN-ONLY: Update office settings & geofence (20-150m circle)
+  // ADMIN-ONLY: Update office settings, company details & geofence (20-150m circle)
   app.put('/api/admin/settings', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
     const db = req.company!;
     const body = req.body as Partial<typeof db.settings>;
 
     if (typeof body.companyName === 'string' && body.companyName.trim()) {
       db.settings.companyName = body.companyName.trim().slice(0, 80);
+    }
+    if (typeof body.tagline === 'string') {
+      db.settings.tagline = body.tagline.trim().slice(0, 140);
+    }
+    if (typeof body.legalName === 'string') {
+      db.settings.legalName = body.legalName.trim().slice(0, 120);
+    }
+    if (typeof body.companyType === 'string') {
+      db.settings.companyType = body.companyType.trim().slice(0, 60);
+    }
+    if (typeof body.industry === 'string') {
+      db.settings.industry = body.industry.trim().slice(0, 80);
+    }
+    if (typeof body.foundedYear === 'string') {
+      db.settings.foundedYear = body.foundedYear.trim().slice(0, 10);
+    }
+    if (typeof body.website === 'string') {
+      db.settings.website = body.website.trim().slice(0, 160);
+    }
+    if (typeof body.supportEmail === 'string') {
+      db.settings.supportEmail = body.supportEmail.trim().slice(0, 120);
+    }
+    if (typeof body.contactPhone === 'string') {
+      db.settings.contactPhone = body.contactPhone.trim().slice(0, 40);
+    }
+    if (typeof body.cinNumber === 'string') {
+      db.settings.cinNumber = body.cinNumber.trim().toUpperCase().slice(0, 30);
+    }
+    if (typeof body.gstNumber === 'string') {
+      db.settings.gstNumber = body.gstNumber.trim().toUpperCase().slice(0, 25);
+    }
+    if (typeof body.companyPanNumber === 'string') {
+      db.settings.companyPanNumber = body.companyPanNumber.trim().toUpperCase().slice(0, 20);
+    }
+    if (typeof body.tanNumber === 'string') {
+      db.settings.tanNumber = body.tanNumber.trim().toUpperCase().slice(0, 20);
+    }
+    if (typeof body.aboutCompany === 'string') {
+      db.settings.aboutCompany = body.aboutCompany.trim().slice(0, 800);
     }
     if (typeof body.headquartersName === 'string' && body.headquartersName.trim()) {
       db.settings.headquartersName = body.headquartersName.trim().slice(0, 80);
@@ -2483,6 +2522,18 @@ async function startServer() {
     }
     if (typeof body.shiftEndTime === 'string' && /^\d{2}:\d{2}$/.test(body.shiftEndTime)) {
       db.settings.shiftEndTime = body.shiftEndTime;
+    }
+    if (Array.isArray(body.workingDays)) {
+      const cleaned = Array.from(
+        new Set(
+          body.workingDays
+            .map((d) => Number(d))
+            .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        )
+      ).sort((a, b) => a - b);
+      if (cleaned.length > 0) {
+        db.settings.workingDays = cleaned;
+      }
     }
 
     saveDb(db);
