@@ -326,6 +326,16 @@ export default function App() {
       : []),
   ];
 
+  const MOBILE_HIDDEN_SECTIONS: Set<NavSection> = new Set([
+    'recruitment',
+    'expense',
+    'performance',
+    'engagement',
+  ]);
+  const mobileNavItems = navItems.filter(
+    (item) => !MOBILE_HIDDEN_SECTIONS.has(item.id)
+  );
+
   const sectionTitleMap: Record<NavSection, string> = {
     home: 'Me / Workspace Home',
     payroll: 'Core HR & Payroll Management',
@@ -540,7 +550,7 @@ export default function App() {
               </button>
             </div>
             <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto sidebar-scroll">
-              {navItems.map((item) => {
+              {mobileNavItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeNav === item.id;
                 return (
@@ -548,7 +558,7 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => handleNavigate(item.id)}
-                    className={`relative w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    className={`relative w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-semibold cursor-pointer ${
                       active
                         ? 'bg-teal-600 text-white'
                         : 'text-slate-300 hover:bg-slate-900'

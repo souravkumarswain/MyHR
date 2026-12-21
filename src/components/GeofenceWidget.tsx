@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   CheckCircle2,
   Clock,
   Compass,
+  Crosshair,
   Laptop,
   LogIn,
   LogOut,
   MapPin,
   Navigation,
+  Radar,
   ShieldAlert,
 } from 'lucide-react';
 import type {
@@ -27,6 +30,40 @@ interface GeofenceWidgetProps {
   onOpenWfhTab: () => void;
 }
 
+function parseMinutes(hhmm?: string | null): number | null {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  return h * 60 + m;
+}
+
+function formatDurationSeconds(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(totalSec));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  return `${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+}
+
+function getCardinalBearing(
+  fromLat: number,
+  fromLng: number,
+  toLat: number,
+  toLng: number
+): { degrees: number; cardinal: string; screenAngleRad: number } {
+  const dLat = toLat - fromLat;
+  const dLng = (toLng - fromLng) * Math.cos((fromLat * Math.PI) / 180);
+  if (Math.abs(dLat) < 1e-10 && Math.abs(dLng) < 1e-10) {
+    return { degrees: 0, cardinal: 'HQ', screenAngleRad: -Math.PI / 4 };
+  }
+  const bearingRad = Math.atan2(dLng, dLat);
+  const degrees = Math.round(((bearingRad * 180) / Math.PI + 360) % 360);
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  const cardinal = dirs[Math.round(degrees / 45) % 8];
+  const screenAngleRad = Math.atan2(-dLat, dLng);
+  return { degrees, cardinal, screenAngleRad };
+}
+
 export const GeofenceWidget: React.FC<GeofenceWidgetProps> = ({
   token,
   user,
@@ -37,17 +74,16 @@ export const GeofenceWidget: React.FC<GeofenceWidgetProps> = ({
   onOpenWfhTab,
 }) => {
   const [now, setNow] = useState(new Date());
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(
-    null
-  );
-  const [gpsSource, setGpsSource] = useState<'LIVE' | 'SIM_IN' | 'SIM_OUT' | 'NONE'>('NONE');
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
   const [gpsError, setGpsError] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
-  const [showSimulator, setShowSimulator] = useState(false);
+  const [radarMode, setRadarMode] = useState<'radar' | 'telemetry'>('radar');
+  const [inspectRing, setInspectRing] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -56,21 +92,23 @@ export const GeofenceWidget: React.FC<GeofenceWidgetProps> = ({
 
   const detectLiveGps = () => {
     if (!navigator.geolocation) {
-      setGpsError('Geolocation API unavailable in this browser.');
+      setGpsError('Location services are unavailable in this browser.');
       return;
     }
     setGpsError('');
+    setLocatingGps(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setCoords({
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
         });
-        setGpsSource('LIVE');
+        setLocatingGps(false);
       },
       () => {
+        setLocatingGps(false);
         setGpsError(
-          'Location permission denied or unavailable. Use GPS Test Controls below if previewing remotely.'
+          'Location permission is blocked or unavailable. Allow location access in your browser and tap Refresh GPS.'
         );
       },
       { enableHighAccuracy: true, timeout: 8000 }
@@ -99,26 +137,6 @@ export const GeofenceWidget: React.FC<GeofenceWidgetProps> = ({
 
   const hasCheckedIn = Boolean(todayAttendance?.checkInTime);
   const hasCheckedOut = Boolean(todayAttendance?.checkOutTime);
-
-  const handleSimulateInside = () => {
-    // ~10m offset north of office center
-    setCoords({
-      lat: Number((settings.latitude + 0.00009).toFixed(6)),
-      lng: settings.longitude,
-    });
-    setGpsSource('SIM_IN');
-    setGpsError('');
-  };
-
-  const handleSimulateOutside = () => {
-    // ~145m offset northeast of office center
-    setCoords({
-      lat: Number((settings.latitude + 0.0011).toFixed(6)),
-      lng: Number((settings.longitude + 0.0008).toFixed(6)),
-    });
-    setGpsSource('SIM_OUT');
-    setGpsError('');
-  };
 
   const handleCheckIn = async () => {
     setFeedback(null);
@@ -189,277 +207,529 @@ export const GeofenceWidget: React.FC<GeofenceWidgetProps> = ({
     year: 'numeric',
   });
 
-  // Radar marker radial scale (clamped inside SVG)
-  const ratio =
+  // Shift timing & live elapsed timer calculations
+  const shiftMetrics = useMemo(() => {
+    const startMin = parseMinutes(user.shiftStartTime) ?? 570;
+    const endMin = parseMinutes(user.shiftEndTime) ?? 1110;
+    const targetShiftSecs = Math.max(3600, (endMin - startMin) * 60);
+    const nowSecsToday =
+      now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+
+    const checkInMin = parseMinutes(todayAttendance?.checkInTime);
+    const checkOutMin = parseMinutes(todayAttendance?.checkOutTime);
+
+    let elapsedSecs = 0;
+    if (checkInMin !== null && checkOutMin !== null) {
+      elapsedSecs = Math.max(0, (checkOutMin - checkInMin) * 60);
+    } else if (checkInMin !== null) {
+      elapsedSecs = Math.max(0, nowSecsToday - checkInMin * 60);
+    }
+
+    const progressPct =
+      checkInMin !== null
+        ? Math.min(100, Math.round((elapsedSecs / targetShiftSecs) * 100))
+        : 0;
+
+    return { elapsedSecs, progressPct };
+  }, [now, todayAttendance, user.shiftStartTime, user.shiftEndTime]);
+
+  // Real spatial radar geometry (center 110,110; allowed ring r=66; outer ring r=96)
+  const bearingInfo = useMemo(() => {
+    if (!coords || isWfhAllowedToday) {
+      return { degrees: 0, cardinal: 'HQ', screenAngleRad: -Math.PI / 4 };
+    }
+    return getCardinalBearing(
+      settings.latitude,
+      settings.longitude,
+      coords.lat,
+      coords.lng
+    );
+  }, [coords, isWfhAllowedToday, settings.latitude, settings.longitude]);
+
+  const maxRadius = Math.max(settings.radiusMeters, 1);
+  const fenceRatio =
+    distanceMeters !== null ? distanceMeters / maxRadius : 0;
+  const markerRadiusPx = isWfhAllowedToday
+    ? 0
+    : fenceRatio <= 1
+    ? Math.round(fenceRatio * 66)
+    : Math.round(Math.min(96, 66 + Math.min(1, (fenceRatio - 1) / 2) * 30));
+
+  const markerX = 110 + markerRadiusPx * Math.cos(bearingInfo.screenAngleRad);
+  const markerY = 110 + markerRadiusPx * Math.sin(bearingInfo.screenAngleRad);
+
+  const tone = isWfhAllowedToday
+    ? {
+        ringStroke: '#38BDF8',
+        ringFill: 'rgba(56, 189, 248, 0.10)',
+        markerFill: '#38BDF8',
+        statusText: 'text-sky-300',
+        bannerBg: 'bg-sky-500/10 border-sky-400/30',
+        label: 'WFH Authorized',
+      }
+    : isInsideFence
+    ? {
+        ringStroke: '#14B8A6',
+        ringFill: 'rgba(20, 184, 166, 0.12)',
+        markerFill: '#2DD4BF',
+        statusText: 'text-teal-300',
+        bannerBg: 'bg-teal-500/10 border-teal-400/30',
+        label: 'Inside Premises',
+      }
+    : {
+        ringStroke: '#F59E0B',
+        ringFill: 'rgba(245, 158, 11, 0.08)',
+        markerFill: '#FBBF24',
+        statusText: 'text-amber-300',
+        bannerBg: 'bg-amber-500/10 border-amber-400/30',
+        label: distanceMeters !== null ? 'Outside Circle' : 'Awaiting GPS',
+      };
+
+  const fenceLoadPct =
     distanceMeters !== null
-      ? Math.min(1.45, distanceMeters / Math.max(settings.radiusMeters, 1))
+      ? Math.min(100, Math.round((distanceMeters / maxRadius) * 100))
       : 0;
-  const markerRadiusPx = isWfhAllowedToday ? 0 : Math.round(ratio * 44);
-  const markerX = 72 + markerRadiusPx * 0.78;
-  const markerY = 72 - markerRadiusPx * 0.62;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-6">
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        {/* Left: Live Clock + Status */}
-        <div className="flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <Clock className="w-3.5 h-3.5 text-blue-600" />
-            <span>{dateFormatted}</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">
-              Shift {user.shiftStartTime} – {user.shiftEndTime}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>Late cutoff {settings.lateCutoffTime}</span>
-          </div>
+    <section
+      aria-label="Web Check-In and Premises Geofence"
+      className="relative overflow-hidden rounded-2xl bg-[#081116] text-white border border-slate-800"
+    >
+      {/* Subtle atmospheric coordinate backdrop */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_85%_20%,rgba(20,184,166,0.16),transparent_48%),radial-gradient(circle_at_15%_90%,rgba(14,116,144,0.14),transparent_45%)]"
+      />
 
-          <div className="mt-2 flex items-baseline gap-4">
-            <span className="font-mono text-3xl sm:text-4xl font-semibold text-slate-900 tabular-nums tracking-tight">
-              {timeFormatted}
-            </span>
-            {todayAttendance?.checkInTime && (
-              <span className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md tabular-nums">
-                In at {todayAttendance.checkInTime}
-                {todayAttendance.checkOutTime
-                  ? ` · Out at ${todayAttendance.checkOutTime}`
-                  : ''}
+      <div className="relative p-5 sm:p-7 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
+        {/* Left: Digital Chronometer, Status & Action Controls */}
+        <div className="lg:col-span-7 flex flex-col justify-between gap-5 min-w-0">
+          <div>
+            {/* Clean unboxed metadata strip */}
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
+              <Clock className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+              <span className="text-slate-200 font-medium">{dateFormatted}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                Shift {user.shiftStartTime} – {user.shiftEndTime}
               </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                Cutoff {settings.lateCutoffTime}
+              </span>
+            </div>
+
+            {/* Live Clock + Elapsed Session */}
+            <div className="mt-3 flex flex-wrap items-baseline justify-between gap-4">
+              <div className="min-w-0">
+                <p className="font-mono text-3xl sm:text-5xl font-bold tracking-tight text-white tabular-nums">
+                  {timeFormatted}
+                </p>
+              </div>
+
+              {hasCheckedIn && (
+                <div className="text-left sm:text-right">
+                  <p className="text-[11px] text-slate-400">
+                    {hasCheckedOut ? 'Completed Shift' : 'Active Session'}
+                  </p>
+                  <p className="font-mono text-base sm:text-lg font-semibold text-teal-300 tabular-nums">
+                    {formatDurationSeconds(shiftMetrics.elapsedSecs)}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Shift Progress Bar (renders once checked in) */}
+            {hasCheckedIn && (
+              <div className="mt-3.5 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono tabular-nums">
+                  <span>
+                    In {todayAttendance?.checkInTime}
+                    {todayAttendance?.checkOutTime
+                      ? ` · Out ${todayAttendance.checkOutTime}`
+                      : ''}
+                  </span>
+                  <span>{shiftMetrics.progressPct}% of shift</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+                  <div
+                    className="h-full w-full rounded-full bg-gradient-to-r from-teal-500 to-emerald-400 transition-transform duration-300 origin-left"
+                    style={{
+                      transform: `scaleX(${Math.max(0, Math.min(1, shiftMetrics.progressPct / 100))})`,
+                    }}
+                  />
+                </div>
+              </div>
             )}
           </div>
 
-          {/* Premises / WFH Status Message */}
-          <div className="mt-4">
-            {isWfhAllowedToday ? (
-              <div className="flex items-start gap-3 p-3.5 rounded-lg bg-blue-50/70 border border-blue-200">
-                <Laptop className="w-4 h-4 text-blue-700 mt-0.5 shrink-0" />
-                <div>
-                  <p className="text-xs font-semibold text-blue-950">
-                    WFH Mode Active — Geofence Check Disabled
+          {/* Spatial Status Banner */}
+          <div className={`rounded-xl border p-4 transition-colors ${tone.bannerBg}`}>
+            <div className="flex items-start gap-3">
+              {isWfhAllowedToday ? (
+                <Laptop className="w-4 h-4 text-sky-300 mt-0.5 shrink-0" />
+              ) : isInsideFence ? (
+                <CheckCircle2 className="w-4 h-4 text-teal-300 mt-0.5 shrink-0" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 text-amber-300 mt-0.5 shrink-0" />
+              )}
+
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs sm:text-sm font-semibold text-white">
+                    {isWfhAllowedToday
+                      ? 'Work From Home Mode Active'
+                      : isInsideFence
+                      ? `Verified Inside Premises · ${distanceMeters}m from HQ`
+                      : distanceMeters !== null
+                      ? `Outside Office Circle · ${distanceMeters}m away (Max ${settings.radiusMeters}m)`
+                      : 'Premises Location Verification Needed'}
                   </p>
-                  <p className="text-xs text-blue-800 mt-0.5">
-                    {user.isWfhExempt
-                      ? 'Your profile is authorized for Work From Home. You can check in and out from any location.'
-                      : 'You have an approved WFH request for today. Premises radius verification is waived.'}
-                  </p>
+                  {!isWfhAllowedToday && distanceMeters !== null && (
+                    <span className={`font-mono text-[11px] font-semibold tabular-nums ${tone.statusText}`}>
+                      {bearingInfo.cardinal} {bearingInfo.degrees}°
+                    </span>
+                  )}
                 </div>
+
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  {isWfhAllowedToday ? (
+                    user.isWfhExempt
+                      ? 'Your profile has permanent WFH authorization. Check-in and check-out are unlocked from anywhere.'
+                      : 'Approved WFH request active for today. Premises circle verification is waived.'
+                  ) : isInsideFence ? (
+                    `Within the ${settings.radiusMeters}m attendance radius of ${settings.headquartersName}. Ready for instant punch.`
+                  ) : (
+                    <>
+                      Move within {settings.radiusMeters}m of {settings.headquartersName} to unlock Web Check-In. Working remotely?{' '}
+                      <button
+                        type="button"
+                        onClick={onOpenWfhTab}
+                        className="underline font-semibold text-amber-200 hover:text-white cursor-pointer"
+                      >
+                        Request WFH approval
+                      </button>
+                      .
+                    </>
+                  )}
+                </p>
               </div>
-            ) : isInsideFence ? (
-              <div className="flex items-start gap-3 p-3.5 rounded-lg bg-emerald-50/70 border border-emerald-200">
-                <CheckCircle2 className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
-                <div>
-                  <p className="text-xs font-semibold text-emerald-950">
-                    Inside Office Premises ({distanceMeters}m from{' '}
-                    {settings.headquartersName})
-                  </p>
-                  <p className="text-xs text-emerald-800 mt-0.5 tabular-nums">
-                    Within the {settings.radiusMeters}m attendance circle. Check-in
-                    and check-out are unlocked.
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div className="flex items-start gap-3 p-3.5 rounded-lg bg-amber-50/80 border border-amber-200">
-                <ShieldAlert className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
-                <div className="flex-1">
-                  <p className="text-xs font-semibold text-amber-950">
-                    {distanceMeters !== null
-                      ? `Outside Office Premises (${distanceMeters}m away · Limit ${settings.radiusMeters}m)`
-                      : 'Location Verification Required'}
-                  </p>
-                  <p className="text-xs text-amber-800 mt-0.5">
-                    Check-in and check-out are disabled outside the{' '}
-                    {settings.radiusMeters}m company circle. Working remotely?{' '}
-                    <button
-                      type="button"
-                      onClick={onOpenWfhTab}
-                      className="underline font-medium text-amber-950 hover:text-blue-700 cursor-pointer"
-                    >
-                      Raise a WFH request
-                    </button>
-                    .
-                  </p>
-                </div>
-              </div>
-            )}
+            </div>
 
             {gpsError && !isWfhAllowedToday && (
-              <p className="mt-2 text-xs text-slate-500">{gpsError}</p>
+              <p className="mt-2.5 pt-2 border-t border-slate-800/80 text-xs text-slate-300">
+                {gpsError}
+              </p>
             )}
           </div>
 
-          {/* Primary Punch Controls */}
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            {!hasCheckedIn ? (
-              <button
-                type="button"
-                onClick={handleCheckIn}
-                disabled={actionLoading || !isInsideFence}
-                className="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-sm font-semibold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
-              >
-                <LogIn className="w-4 h-4" />
-                {actionLoading ? 'Recording...' : 'Web Check-In'}
-              </button>
-            ) : !hasCheckedOut ? (
-              <button
-                type="button"
-                onClick={handleCheckOut}
-                disabled={actionLoading || !isInsideFence}
-                className="px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-500 text-white text-sm font-semibold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
-              >
-                <LogOut className="w-4 h-4" />
-                {actionLoading ? 'Recording...' : 'Web Check-Out'}
-              </button>
-            ) : (
-              <div className="px-4 py-2 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                Shift Completed · {todayAttendance?.workHours} hrs logged
-              </div>
-            )}
+          {/* Primary Interactive Punch Bar */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              {!hasCheckedIn ? (
+                <button
+                  type="button"
+                  onClick={handleCheckIn}
+                  disabled={actionLoading || !isInsideFence}
+                  className="min-h-[48px] px-6 py-3 rounded-xl bg-teal-500 hover:bg-teal-400 active:scale-[0.98] disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-sm font-bold transition-all inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed shadow-lg shadow-teal-500/20 disabled:shadow-none"
+                >
+                  <LogIn className="w-4 h-4 shrink-0" />
+                  <span>{actionLoading ? 'Recording Check-In...' : 'Web Check-In'}</span>
+                  {!actionLoading && isInsideFence && (
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  )}
+                </button>
+              ) : !hasCheckedOut ? (
+                <button
+                  type="button"
+                  onClick={handleCheckOut}
+                  disabled={actionLoading || !isInsideFence}
+                  className="min-h-[48px] px-6 py-3 rounded-xl bg-white hover:bg-slate-100 active:scale-[0.98] disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-sm font-bold transition-all inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" />
+                  <span>{actionLoading ? 'Recording Check-Out...' : 'Web Check-Out'}</span>
+                </button>
+              ) : (
+                <div className="min-h-[48px] px-5 py-3 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="tabular-nums">
+                    Shift Completed · {todayAttendance?.workHours} hrs logged
+                  </span>
+                </div>
+              )}
 
-            {!isWfhAllowedToday && (
-              <>
+              {!isWfhAllowedToday && (
                 <button
                   type="button"
                   onClick={detectLiveGps}
-                  className="px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  disabled={locatingGps}
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900/90 hover:bg-slate-800 text-xs font-semibold text-slate-200 inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 >
-                  <Navigation className="w-3.5 h-3.5 text-blue-600" />
-                  Refresh GPS
+                  <Navigation
+                    className={`w-3.5 h-3.5 text-teal-400 ${
+                      locatingGps ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>{locatingGps ? 'Locating...' : 'Refresh GPS'}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowSimulator((s) => !s)}
-                  className="px-3 py-2.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {showSimulator ? 'Hide GPS Test' : 'GPS Test Helper'}
-                </button>
-              </>
+              )}
+            </div>
+
+            {feedback && (
+              <div
+                className={`p-3 rounded-xl text-xs font-medium border ${
+                  feedback.type === 'success'
+                    ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
+                    : 'bg-red-500/15 border-red-400/30 text-red-200'
+                }`}
+              >
+                {feedback.text}
+              </div>
             )}
           </div>
+        </div>
 
-          {showSimulator && !isWfhAllowedToday && (
-            <div className="mt-3 p-3 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-slate-600">
-                Preview coordinates (server still validates exact Haversine distance):
+        {/* Right: Interactive Spatial Geofence Radar & Telemetry */}
+        <div className="lg:col-span-5 rounded-xl bg-slate-900/70 border border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4">
+          {/* Interactive Mode Switcher */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Compass className="w-4 h-4 text-teal-400 shrink-0" />
+              <span className="text-xs font-semibold text-white truncate">
+                Spatial Perimeter
               </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleSimulateInside}
-                  className={`px-2.5 py-1.5 rounded text-xs font-medium border cursor-pointer ${
-                    gpsSource === 'SIM_IN'
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                  }`}
-                >
-                  Inside Circle (~10m)
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSimulateOutside}
-                  className={`px-2.5 py-1.5 rounded text-xs font-medium border cursor-pointer ${
-                    gpsSource === 'SIM_OUT'
-                      ? 'bg-amber-600 text-white border-amber-600'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                  }`}
-                >
-                  Outside Circle (~145m)
-                </button>
+            </div>
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-950 border border-slate-800 shrink-0">
+              <button
+                type="button"
+                onClick={() => setRadarMode('radar')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                  radarMode === 'radar'
+                    ? 'bg-teal-500 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Radar className="w-3 h-3" />
+                Radar
+              </button>
+              <button
+                type="button"
+                onClick={() => setRadarMode('telemetry')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                  radarMode === 'telemetry'
+                    ? 'bg-teal-500 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Crosshair className="w-3 h-3" />
+                Details
+              </button>
+            </div>
+          </div>
+
+          {radarMode === 'radar' ? (
+            <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setInspectRing((v) => !v)}
+                className="relative shrink-0 rounded-xl bg-slate-950/90 border border-slate-800 p-2 hover:border-teal-500/50 transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+                title="Click radar to toggle threshold rings"
+                aria-label="Interactive premises radar diagram"
+              >
+                <svg width="176" height="176" viewBox="0 0 220 220">
+                  <defs>
+                    <linearGradient id="sweepGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stopColor={tone.ringStroke} stopOpacity="0" />
+                      <stop offset="100%" stopColor={tone.ringStroke} stopOpacity="0.32" />
+                    </linearGradient>
+                  </defs>
+
+                  {/* Polar Crosshairs */}
+                  <line x1="110" y1="14" x2="110" y2="206" stroke="#1E293B" strokeWidth="1" />
+                  <line x1="14" y1="110" x2="206" y2="110" stroke="#1E293B" strokeWidth="1" />
+
+                  {/* Outer Scanning Ring */}
+                  <circle
+                    cx="110"
+                    cy="110"
+                    r="96"
+                    fill="none"
+                    stroke="#1E293B"
+                    strokeWidth="1"
+                    strokeDasharray="4 4"
+                  />
+
+                  {/* Intermediate Threshold Ring (50% radius) */}
+                  <circle
+                    cx="110"
+                    cy="110"
+                    r="33"
+                    fill="none"
+                    stroke={inspectRing ? tone.ringStroke : '#1E293B'}
+                    strokeOpacity={inspectRing ? 0.5 : 1}
+                    strokeWidth="1"
+                    strokeDasharray="2 3"
+                  />
+
+                  {/* Allowed Geofence Boundary (100% radius) */}
+                  <circle
+                    cx="110"
+                    cy="110"
+                    r="66"
+                    fill={tone.ringFill}
+                    stroke={tone.ringStroke}
+                    strokeWidth="1.75"
+                  />
+
+                  {/* Rotating Radar Sweep Wedge */}
+                  <g className="radar-sweep-arm">
+                    <path
+                      d="M110,110 L110,44 A66,66 0 0,1 167,77 Z"
+                      fill="url(#sweepGrad)"
+                    />
+                    <line
+                      x1="110"
+                      y1="110"
+                      x2="110"
+                      y2="44"
+                      stroke={tone.ringStroke}
+                      strokeOpacity="0.55"
+                      strokeWidth="1.2"
+                    />
+                  </g>
+
+                  {/* Cardinal Compass Labels */}
+                  <text x="110" y="12" textAnchor="middle" fill="#64748B" fontSize="9" fontFamily="monospace">
+                    N
+                  </text>
+                  <text x="212" y="113" textAnchor="middle" fill="#64748B" fontSize="9" fontFamily="monospace">
+                    E
+                  </text>
+                  <text x="110" y="216" textAnchor="middle" fill="#64748B" fontSize="9" fontFamily="monospace">
+                    S
+                  </text>
+                  <text x="8" y="113" textAnchor="middle" fill="#64748B" fontSize="9" fontFamily="monospace">
+                    W
+                  </text>
+
+                  {/* HQ Center Beacon */}
+                  <circle cx="110" cy="110" r="8" fill={tone.ringStroke} fillOpacity="0.22" />
+                  <circle cx="110" cy="110" r="4" fill="#FFFFFF" />
+
+                  {/* Employee Position Vector & Marker */}
+                  {!isWfhAllowedToday && coords && (
+                    <g>
+                      <line
+                        x1="110"
+                        y1="110"
+                        x2={markerX}
+                        y2={markerY}
+                        stroke={tone.markerFill}
+                        strokeWidth="1.25"
+                        strokeDasharray="3 3"
+                      />
+                      <circle
+                        cx={markerX}
+                        cy={markerY}
+                        r="9"
+                        fill={tone.markerFill}
+                        fillOpacity="0.25"
+                      />
+                      <circle
+                        cx={markerX}
+                        cy={markerY}
+                        r="5"
+                        fill={tone.markerFill}
+                        stroke="#081116"
+                        strokeWidth="2"
+                      />
+                    </g>
+                  )}
+                </svg>
+                {inspectRing && (
+                  <span className="block text-center text-[10px] font-mono text-teal-300 pb-0.5">
+                    Inner {Math.round(settings.radiusMeters / 2)}m · Outer {settings.radiusMeters}m
+                  </span>
+                )}
+              </button>
+
+              <div className="w-full min-w-0 space-y-3">
+                <div>
+                  <p className="text-[11px] text-slate-400">Allowed Circle</p>
+                  <p className="font-mono text-2xl font-bold text-white tabular-nums mt-0.5">
+                    {isWfhAllowedToday ? 'WFH Waived' : `${settings.radiusMeters}m`}
+                  </p>
+                </div>
+
+                {!isWfhAllowedToday && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                      <span className="text-slate-400">Distance</span>
+                      <span className={`font-semibold ${tone.statusText}`}>
+                        {distanceMeters !== null ? `${distanceMeters}m` : 'Scanning'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isInsideFence ? 'bg-teal-400' : 'bg-amber-400'
+                        }`}
+                        style={{ width: `${distanceMeters !== null ? fenceLoadPct : 0}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-slate-800 flex items-center gap-1.5 text-xs text-slate-300">
+                  <MapPin className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                  <span className="truncate">{settings.headquartersName}</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="p-3 rounded-lg bg-slate-950 border border-slate-800">
+                  <p className="text-[11px] text-slate-400">HQ Coordinates</p>
+                  <p className="font-mono text-slate-100 font-semibold mt-1 tabular-nums truncate">
+                    {settings.latitude.toFixed(5)}, {settings.longitude.toFixed(5)}
+                  </p>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-950 border border-slate-800">
+                  <p className="text-[11px] text-slate-400">Your GPS Lock</p>
+                  <p className="font-mono text-slate-100 font-semibold mt-1 tabular-nums truncate">
+                    {coords
+                      ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`
+                      : 'Not acquired'}
+                  </p>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-950 border border-slate-800">
+                  <p className="text-[11px] text-slate-400">Perimeter Limit</p>
+                  <p className="font-mono text-white font-bold mt-1 tabular-nums">
+                    {isWfhAllowedToday ? 'Waived (WFH)' : `${settings.radiusMeters} meters`}
+                  </p>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-950 border border-slate-800">
+                  <p className="text-[11px] text-slate-400">Source &amp; Bearing</p>
+                  <p className={`font-mono font-semibold mt-1 tabular-nums ${tone.statusText}`}>
+                    {isWfhAllowedToday
+                      ? 'WFH Exemption'
+                      : coords
+                      ? `Live · ${bearingInfo.cardinal} ${bearingInfo.degrees}°`
+                      : 'Pending'}
+                  </p>
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+                <span className="text-slate-400 truncate">{settings.address}</span>
+                <span className={`font-mono font-semibold shrink-0 ${tone.statusText}`}>
+                  {tone.label}
+                </span>
               </div>
             </div>
           )}
-
-          {feedback && (
-            <div
-              className={`mt-3 p-2.5 rounded-lg text-xs font-medium border ${
-                feedback.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-red-50 border-red-200 text-red-700'
-              }`}
-            >
-              {feedback.text}
-            </div>
-          )}
-        </div>
-
-        {/* Right: Custom SVG Premises Geofence Radar */}
-        <div className="lg:w-64 shrink-0 flex items-center gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
-          <svg
-            width="144"
-            height="144"
-            viewBox="0 0 144 144"
-            className="shrink-0"
-            aria-label="Office geofence perimeter diagram"
-          >
-            <rect width="144" height="144" rx="12" fill="#FFFFFF" />
-            {/* Outer reference ring */}
-            <circle
-              cx="72"
-              cy="72"
-              r="60"
-              fill="none"
-              stroke="#E2E8F0"
-              strokeWidth="1"
-              strokeDasharray="3 3"
-            />
-            {/* Allowed 20-150m Geofence Zone */}
-            <circle
-              cx="72"
-              cy="72"
-              r="44"
-              fill={isWfhAllowedToday ? '#EFF6FF' : isInsideFence ? '#ECFDF5' : '#FEF2F2'}
-              stroke={isWfhAllowedToday ? '#3B82F6' : isInsideFence ? '#10B981' : '#EF4444'}
-              strokeWidth="1.5"
-            />
-            {/* HQ center */}
-            <circle cx="72" cy="72" r="5" fill="#0F172A" />
-            {/* Employee Position Marker */}
-            {!isWfhAllowedToday && coords && (
-              <g>
-                <line
-                  x1="72"
-                  y1="72"
-                  x2={markerX}
-                  y2={markerY}
-                  stroke="#64748B"
-                  strokeWidth="1"
-                  strokeDasharray="2 2"
-                />
-                <circle
-                  cx={markerX}
-                  cy={markerY}
-                  r="5.5"
-                  fill={isInsideFence ? '#059669' : '#DC2626'}
-                  stroke="#FFFFFF"
-                  strokeWidth="2"
-                />
-              </g>
-            )}
-          </svg>
-
-          <div className="min-w-0">
-            <div className="flex items-center gap-1 text-xs font-semibold text-slate-900">
-              <Compass className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span>Premises Fence</span>
-            </div>
-            <p className="text-lg font-mono font-bold text-slate-900 mt-1 tabular-nums">
-              {isWfhAllowedToday ? 'WFH' : `${settings.radiusMeters}m`}
-            </p>
-            <p className="text-xs text-slate-500 mt-0.5 leading-snug">
-              {isWfhAllowedToday
-                ? 'Geofence waived'
-                : distanceMeters !== null
-                ? `You: ${distanceMeters}m`
-                : 'Awaiting GPS'}
-            </p>
-            <div className="mt-2 flex items-center gap-1 text-[11px] text-slate-500">
-              <MapPin className="w-3 h-3 shrink-0" />
-              <span className="truncate">{settings.headquartersName}</span>
-            </div>
-          </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 };
