@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowUpRight,
   CalendarDays,
@@ -7,6 +7,7 @@ import {
   Megaphone,
   Receipt,
   Users,
+  X,
 } from 'lucide-react';
 import type {
   Announcement,
@@ -82,9 +83,76 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
   onRefresh,
   onNavigate,
 }) => {
+  const [activeMobileKpi, setActiveMobileKpi] = useState<
+    'team' | 'leave' | 'wfh' | 'requests' | null
+  >(null);
+
   const casualRemaining = Math.max(0, leaveBalance.casualTotal - leaveBalance.casualUsed);
   const sickRemaining = Math.max(0, leaveBalance.sickTotal - leaveBalance.sickUsed);
   const earnedRemaining = Math.max(0, leaveBalance.earnedTotal - leaveBalance.earnedUsed);
+
+  const kpiCards: Array<{
+    id: 'team' | 'leave' | 'wfh' | 'requests';
+    title: string;
+    Icon: React.ComponentType<{ className?: string }>;
+    value: React.ReactNode;
+    subtitle: string;
+  }> = [
+    {
+      id: 'team',
+      title: 'Team Present Today',
+      Icon: Users,
+      value: (
+        <>
+          {counts.inOffice + counts.wfh}{' '}
+          <span className="text-sm font-normal text-slate-500">
+            / {counts.totalActive} active
+          </span>
+        </>
+      ),
+      subtitle: `${counts.inOffice} in office · ${counts.wfh} WFH · ${counts.onLeave} leave`,
+    },
+    {
+      id: 'leave',
+      title: 'Available Leave Balance',
+      Icon: CalendarDays,
+      value: (
+        <>
+          {casualRemaining + sickRemaining + earnedRemaining}{' '}
+          <span className="text-sm font-normal text-slate-500">days</span>
+        </>
+      ),
+      subtitle: `Casual ${casualRemaining} · Sick ${sickRemaining} · Earned ${earnedRemaining}${
+        leaveBalance.appliedLevel ? ` · ${leaveBalance.appliedLevel}` : ''
+      }`,
+    },
+    {
+      id: 'wfh',
+      title: 'WFH Days This Month',
+      Icon: Laptop,
+      value: (
+        <>
+          {leaveBalance.wfhUsedThisMonth}{' '}
+          <span className="text-sm font-normal text-slate-500">days</span>
+        </>
+      ),
+      subtitle: user.isWfhExempt
+        ? 'Permanent WFH exemption'
+        : 'Standard premises policy',
+    },
+    {
+      id: 'requests',
+      title:
+        user.role === 'ADMIN' || user.role === 'HR'
+          ? 'Pending Approvals'
+          : 'My Pending Requests',
+      Icon: Receipt,
+      value: pendingLeavesCount + pendingWfhCount,
+      subtitle: `${pendingLeavesCount} leaves · ${pendingWfhCount} WFH requests`,
+    },
+  ];
+
+  const selectedMobileKpi = kpiCards.find((card) => card.id === activeMobileKpi) ?? null;
 
   return (
     <div className="space-y-6">
@@ -134,71 +202,69 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
         onOpenWfhTab={() => onNavigate('attendance', 'wfh')}
       />
 
-      {/* 4-Column KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Team Present Today</span>
-            <Users className="w-4 h-4 text-slate-400" />
-          </div>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
-            {counts.inOffice + counts.wfh}{' '}
-            <span className="text-sm font-normal text-slate-500">
-              / {counts.totalActive} active
-            </span>
-          </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            {counts.inOffice} in office · {counts.wfh} WFH · {counts.onLeave} leave
-          </p>
+      {/* Mobile KPI Strip: Icons only until tapped */}
+      <div className="sm:hidden space-y-3">
+        <div className="grid grid-cols-4 gap-2.5">
+          {kpiCards.map(({ id, title, Icon }) => {
+            const isSelected = activeMobileKpi === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-label={title}
+                aria-expanded={isSelected}
+                onClick={() => setActiveMobileKpi((prev) => (prev === id ? null : id))}
+                className={`min-h-[48px] rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-[#081116] text-teal-400 border-slate-800 shadow-sm'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+              </button>
+            );
+          })}
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Available Leave Balance</span>
-            <CalendarDays className="w-4 h-4 text-slate-400" />
+        {selectedMobileKpi && (
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+              <span className="font-medium">{selectedMobileKpi.title}</span>
+              <button
+                type="button"
+                aria-label={`Close ${selectedMobileKpi.title}`}
+                onClick={() => setActiveMobileKpi(null)}
+                className="p-1.5 -m-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
+              {selectedMobileKpi.value}
+            </p>
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
+              {selectedMobileKpi.subtitle}
+            </p>
           </div>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
-            {casualRemaining + sickRemaining + earnedRemaining}{' '}
-            <span className="text-sm font-normal text-slate-500">days</span>
-          </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            Casual {casualRemaining} · Sick {sickRemaining} · Earned {earnedRemaining}
-            {leaveBalance.appliedLevel ? ` · ${leaveBalance.appliedLevel}` : ''}
-          </p>
-        </div>
+        )}
+      </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>WFH Days This Month</span>
-            <Laptop className="w-4 h-4 text-slate-400" />
+      {/* Tablet & Desktop 4-Column KPI Strip */}
+      <div className="hidden sm:grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        {kpiCards.map(({ id, title, Icon, value, subtitle }) => (
+          <div key={id} className="bg-white border border-slate-200 rounded-xl p-5">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>{title}</span>
+              <Icon className="w-4 h-4 text-slate-400" />
+            </div>
+            <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
+              {value}
+            </p>
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
+              {subtitle}
+            </p>
           </div>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
-            {leaveBalance.wfhUsedThisMonth}{' '}
-            <span className="text-sm font-normal text-slate-500">days</span>
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {user.isWfhExempt
-              ? 'Permanent WFH exemption'
-              : 'Standard premises policy'}
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>
-              {user.role === 'ADMIN' || user.role === 'HR'
-                ? 'Pending Approvals'
-                : 'My Pending Requests'}
-            </span>
-            <Receipt className="w-4 h-4 text-slate-400" />
-          </div>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
-            {pendingLeavesCount + pendingWfhCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            {pendingLeavesCount} leaves · {pendingWfhCount} WFH requests
-          </p>
-        </div>
+        ))}
       </div>
 
       {/* Main Content Split: Team Today & Announcements + Holidays */}
