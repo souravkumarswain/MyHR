@@ -682,9 +682,14 @@ export const AssetView: React.FC<AssetViewProps> = ({ token, user, employees }) 
 interface HelpdeskViewProps {
   token: string;
   user: PrivateEmployee;
+  onRefresh?: () => void;
 }
 
-export const HelpdeskView: React.FC<HelpdeskViewProps> = ({ token, user }) => {
+export const HelpdeskView: React.FC<HelpdeskViewProps> = ({
+  token,
+  user,
+  onRefresh,
+}) => {
   const canManage = user.role === 'ADMIN' || user.role === 'HR';
   const [tickets, setTickets] = useState<HelpdeskTicket[]>([]);
   const [loading, setLoading] = useState(true);
@@ -728,6 +733,7 @@ export const HelpdeskView: React.FC<HelpdeskViewProps> = ({ token, user }) => {
       setDescription('');
       setMsg({ type: 'ok', text: 'Support ticket created and routed to desk.' });
       loadTickets();
+      onRefresh?.();
     } catch (err) {
       setMsg({
         type: 'err',
@@ -751,6 +757,7 @@ export const HelpdeskView: React.FC<HelpdeskViewProps> = ({ token, user }) => {
       });
       setMsg({ type: 'ok', text: `Ticket marked ${status.replace('_', ' ')}.` });
       loadTickets();
+      onRefresh?.();
     } catch (err) {
       setMsg({
         type: 'err',

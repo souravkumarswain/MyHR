@@ -290,7 +290,13 @@ export interface BootstrapStatus {
   companies: CompanySummary[];
 }
 
-export type CandidateStage = 'APPLIED' | 'SCREENING' | 'INTERVIEW' | 'OFFER' | 'HIRED';
+export type CandidateStage =
+  | 'APPLIED'
+  | 'SCREENING'
+  | 'INTERVIEW'
+  | 'OFFER'
+  | 'HIRED'
+  | 'REJECTED';
 
 export interface JobOpening {
   id: string;

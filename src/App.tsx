@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Bell,
   Briefcase,
   Building2,
   CalendarCheck,
@@ -67,6 +68,8 @@ interface DashboardData {
   };
   pendingLeavesCount: number;
   pendingWfhCount: number;
+  pendingHelpdeskCount: number;
+  pendingRecruitmentCount: number;
   announcements: Announcement[];
   upcomingHolidays: Holiday[];
   teamSnapshot: PublicEmployee[];
@@ -114,6 +117,8 @@ export default function App() {
     string | null
   >(null);
   const [manualAnniversaryOpen, setManualAnniversaryOpen] = useState(false);
+  const [seenWorkforceAnniversaryKey, setSeenWorkforceAnniversaryKey] =
+    useState<string | null>(null);
 
   const fetchBootstrap = useCallback(() => {
     apiFetch<BootstrapStatus>('/api/auth/bootstrap-status', null)
@@ -169,9 +174,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (token) {
+    if (!token) return;
+    loadWorkspace(token);
+    const intervalId = window.setInterval(() => {
       loadWorkspace(token);
-    }
+    }, 20000);
+    const handleFocus = () => {
+      loadWorkspace(token);
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, [token, loadWorkspace]);
 
   const handleAuthenticated = (data: {
@@ -185,6 +200,7 @@ export default function App() {
     setActiveNav('home');
     setDismissedAnniversaryKey(null);
     setManualAnniversaryOpen(false);
+    setSeenWorkforceAnniversaryKey(null);
     setBootstrap((prev) =>
       prev ? { ...prev, needsAdminSetup: false } : prev
     );
@@ -197,11 +213,38 @@ export default function App() {
     setActiveNav('home');
     setDismissedAnniversaryKey(null);
     setManualAnniversaryOpen(false);
+    setSeenWorkforceAnniversaryKey(null);
     setUnauthView('landing');
     fetchBootstrap();
   };
 
+  const todayAnniversaryEmployeeIds = employees
+    .filter(
+      (emp) =>
+        emp.status === 'ACTIVE' &&
+        getWorkAnniversaryInfo(emp.joiningDate).isAnniversaryToday
+    )
+    .map((emp) => emp.id)
+    .sort();
+  const nowDate = new Date();
+  const todayLocalIso = `${nowDate.getFullYear()}-${String(
+    nowDate.getMonth() + 1
+  ).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
+  const workforceAnniversaryKey =
+    todayAnniversaryEmployeeIds.length > 0 && token
+      ? `${token}:${todayLocalIso}:${todayAnniversaryEmployeeIds.join(',')}`
+      : null;
+
+  useEffect(() => {
+    if (activeNav === 'directory' && workforceAnniversaryKey) {
+      setSeenWorkforceAnniversaryKey(workforceAnniversaryKey);
+    }
+  }, [activeNav, workforceAnniversaryKey]);
+
   const handleNavigate = (section: NavSection, subTab?: string) => {
+    if (section === 'directory' && workforceAnniversaryKey) {
+      setSeenWorkforceAnniversaryKey(workforceAnniversaryKey);
+    }
     setActiveNav(section);
     setSubTabHint(subTab);
     setMobileMenuOpen(false);
@@ -300,6 +343,66 @@ export default function App() {
     anniversaryInfo.isAnniversaryToday &&
     (manualAnniversaryOpen || dismissedAnniversaryKey !== sessionAnniversaryKey);
 
+  const helpdeskBadgeCount = dashboard?.pendingHelpdeskCount ?? 0;
+  const recruitmentBadgeCount = dashboard?.pendingRecruitmentCount ?? 0;
+  const showWorkforceAnniversarySign =
+    Boolean(workforceAnniversaryKey) &&
+    seenWorkforceAnniversaryKey !== workforceAnniversaryKey &&
+    activeNav !== 'directory';
+
+  const renderNavIndicator = (sectionId: NavSection, active: boolean) => {
+    if (sectionId === 'helpdesk' && helpdeskBadgeCount > 0) {
+      return (
+        <span
+          className={`ml-auto min-w-[20px] h-5 px-1.5 rounded-md text-[10px] font-mono font-bold tabular-nums inline-flex items-center justify-center shrink-0 ${
+            active
+              ? 'bg-white text-teal-800 shadow-sm'
+              : 'bg-amber-400 text-slate-950 shadow-sm'
+          }`}
+          title={`${helpdeskBadgeCount} unresolved helpdesk ${
+            helpdeskBadgeCount === 1 ? 'ticket' : 'tickets'
+          }`}
+        >
+          {helpdeskBadgeCount > 99 ? '99+' : helpdeskBadgeCount}
+        </span>
+      );
+    }
+
+    if (sectionId === 'recruitment' && recruitmentBadgeCount > 0) {
+      return (
+        <span
+          className={`ml-auto min-w-[20px] h-5 px-1.5 rounded-md text-[10px] font-mono font-bold tabular-nums inline-flex items-center justify-center shrink-0 ${
+            active
+              ? 'bg-white text-teal-800 shadow-sm'
+              : 'bg-amber-400 text-slate-950 shadow-sm'
+          }`}
+          title={`${recruitmentBadgeCount} open ${
+            recruitmentBadgeCount === 1 ? 'application' : 'applications'
+          } awaiting decision`}
+        >
+          {recruitmentBadgeCount > 99 ? '99+' : recruitmentBadgeCount}
+        </span>
+      );
+    }
+
+    if (sectionId === 'directory' && showWorkforceAnniversarySign) {
+      return (
+        <span
+          className="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[10px] font-bold shrink-0 shadow-sm"
+          title="Employee work anniversary today — open Workforce to view"
+        >
+          <span className="relative flex h-2 w-2">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-slate-950 opacity-50" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-slate-950" />
+          </span>
+          <Bell className="w-3 h-3" />
+        </span>
+      );
+    }
+
+    return null;
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 flex">
       {showAnniversaryModal && (
@@ -349,14 +452,15 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => handleNavigate(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`relative w-full flex items-center gap-3 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'bg-teal-600 text-white'
                     : 'text-slate-300 hover:text-white hover:bg-slate-900'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="truncate">{item.label}</span>
+                {renderNavIndicator(item.id, active)}
               </button>
             );
           })}
@@ -440,14 +544,15 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => handleNavigate(item.id)}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    className={`relative w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-semibold cursor-pointer ${
                       active
                         ? 'bg-teal-600 text-white'
                         : 'text-slate-300 hover:bg-slate-900'
                     }`}
                   >
-                    <Icon className="w-4 h-4" />
-                    <span>{item.label}</span>
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                    {renderNavIndicator(item.id, active)}
                   </button>
                 );
               })}
@@ -592,6 +697,7 @@ export default function App() {
               token={token}
               user={user}
               departments={departments}
+              onRefresh={() => loadWorkspace(token)}
             />
           )}
 
@@ -624,7 +730,11 @@ export default function App() {
           )}
 
           {activeNav === 'helpdesk' && (
-            <HelpdeskView token={token} user={user} />
+            <HelpdeskView
+              token={token}
+              user={user}
+              onRefresh={() => loadWorkspace(token)}
+            />
           )}
 
           {activeNav === 'company' && (

@@ -27,6 +27,7 @@ interface RecruitmentViewProps {
   token: string;
   user: PrivateEmployee;
   departments: Department[];
+  onRefresh?: () => void;
 }
 
 const STAGES: CandidateStage[] = [
@@ -35,6 +36,7 @@ const STAGES: CandidateStage[] = [
   'INTERVIEW',
   'OFFER',
   'HIRED',
+  'REJECTED',
 ];
 
 const STAGE_STYLE: Record<CandidateStage, string> = {
@@ -43,12 +45,14 @@ const STAGE_STYLE: Record<CandidateStage, string> = {
   INTERVIEW: 'bg-amber-50 text-amber-800 border-amber-200',
   OFFER: 'bg-teal-50 text-teal-800 border-teal-200',
   HIRED: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  REJECTED: 'bg-red-50 text-red-700 border-red-200',
 };
 
 export const RecruitmentView: React.FC<RecruitmentViewProps> = ({
   token,
   user,
   departments,
+  onRefresh,
 }) => {
   const canManage = user.role === 'ADMIN' || user.role === 'HR';
   const [jobs, setJobs] = useState<JobOpening[]>([]);
@@ -162,6 +166,7 @@ export const RecruitmentView: React.FC<RecruitmentViewProps> = ({
       setShowCandForm(false);
       setMsg({ type: 'ok', text: 'Candidate added to hiring pipeline.' });
       loadData();
+      onRefresh?.();
     } catch (err) {
       setMsg({
         type: 'err',
@@ -179,6 +184,7 @@ export const RecruitmentView: React.FC<RecruitmentViewProps> = ({
       });
       setMsg({ type: 'ok', text: `Candidate moved to ${stage}.` });
       loadData();
+      onRefresh?.();
     } catch (err) {
       setMsg({
         type: 'err',

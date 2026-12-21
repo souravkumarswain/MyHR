@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Award,
   Building,
   CalendarDays,
   GitBranch,
   Mail,
   MapPin,
+  PartyPopper,
   Phone,
   Search,
   Shield,
@@ -19,6 +21,7 @@ import type {
   PublicEmployee,
 } from '../types';
 import { EmployeeAvatar } from './EmployeeAvatar';
+import { getWorkAnniversaryInfo } from './WorkAnniversaryModal';
 
 interface DirectoryAndStructureProps {
   employees: PublicEmployee[];
@@ -54,6 +57,11 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
       setSubTab(initialSubTab);
     }
   }, [initialSubTab]);
+
+  const anniversaryTodayList = employees
+    .filter((emp) => emp.status === 'ACTIVE')
+    .map((emp) => ({ emp, info: getWorkAnniversaryInfo(emp.joiningDate) }))
+    .filter(({ info }) => info.isAnniversaryToday);
 
   const filteredEmployees = employees.filter((emp) => {
     if (deptFilter !== 'ALL' && emp.department !== deptFilter) return false;
@@ -143,6 +151,42 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
         </div>
       </div>
 
+      {anniversaryTodayList.length > 0 && (
+        <div className="bg-amber-50/90 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-amber-100 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+              <PartyPopper className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="text-xs font-bold text-amber-950">
+                Work Anniversary Celebration Today
+              </p>
+              <p className="text-xs text-amber-800 mt-0.5">
+                {anniversaryTodayList
+                  .map(
+                    ({ emp, info }) =>
+                      `${emp.fullName} (${info.ordinal} anniversary)`
+                  )
+                  .join(' · ')}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {anniversaryTodayList.map(({ emp, info }) => (
+              <button
+                key={emp.id}
+                type="button"
+                onClick={() => setSelectedPeer(emp)}
+                className="px-2.5 py-1 rounded-md bg-white hover:bg-amber-100/60 border border-amber-300 text-[11px] font-semibold text-amber-900 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Award className="w-3 h-3 text-amber-600" />
+                {emp.fullName.split(' ')[0]} · {info.ordinal}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* TAB 1: Employee Directory */}
       {subTab === 'people' && (
         <div className="space-y-4">
@@ -178,47 +222,63 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {filteredEmployees.map((emp) => (
-              <button
-                key={emp.id}
-                type="button"
-                onClick={() => setSelectedPeer(emp)}
-                className="text-left bg-white border border-slate-200 hover:border-blue-400 rounded-xl p-5 transition-colors cursor-pointer"
-              >
-                <div className="flex items-start gap-3.5">
-                  <EmployeeAvatar
-                    avatarUrl={emp.avatarUrl}
-                    gender={emp.gender}
-                    name={emp.fullName}
-                    className="w-12 h-12 rounded-full border border-slate-200 shrink-0"
-                    emojiTextClass="text-xl"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-sm font-semibold text-slate-900 truncate">
-                        {emp.fullName}
-                      </h3>
-                      <span className="font-mono text-[11px] text-slate-500 shrink-0">
-                        {emp.employeeCode}
-                      </span>
+            {filteredEmployees.map((emp) => {
+              const empAnniversary =
+                emp.status === 'ACTIVE'
+                  ? getWorkAnniversaryInfo(emp.joiningDate)
+                  : null;
+              return (
+                <button
+                  key={emp.id}
+                  type="button"
+                  onClick={() => setSelectedPeer(emp)}
+                  className={`text-left bg-white rounded-xl p-5 transition-colors cursor-pointer border ${
+                    empAnniversary?.isAnniversaryToday
+                      ? 'border-amber-300 ring-1 ring-amber-200/80 hover:border-amber-400'
+                      : 'border-slate-200 hover:border-blue-400'
+                  }`}
+                >
+                  <div className="flex items-start gap-3.5">
+                    <EmployeeAvatar
+                      avatarUrl={emp.avatarUrl}
+                      gender={emp.gender}
+                      name={emp.fullName}
+                      className="w-12 h-12 rounded-full border border-slate-200 shrink-0"
+                      emojiTextClass="text-xl"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold text-slate-900 truncate">
+                          {emp.fullName}
+                        </h3>
+                        <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                          {emp.employeeCode}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 truncate mt-0.5">
+                        {emp.designation}
+                      </p>
+                      <p className="text-xs text-slate-400 mt-0.5 truncate">
+                        {emp.department} · {emp.workMode}
+                      </p>
+                      {empAnniversary?.isAnniversaryToday && (
+                        <span className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
+                          <PartyPopper className="w-3 h-3 text-amber-600" />
+                          {empAnniversary.ordinal} Work Anniversary Today
+                        </span>
+                      )}
                     </div>
-                    <p className="text-xs text-slate-600 truncate mt-0.5">
-                      {emp.designation}
-                    </p>
-                    <p className="text-xs text-slate-400 mt-0.5 truncate">
-                      {emp.department} · {emp.workMode}
-                    </p>
                   </div>
-                </div>
 
-                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                  <span className="truncate">{emp.officeBranch}</span>
-                  <span className="text-blue-600 font-medium shrink-0">
-                    View Basic Info
-                  </span>
-                </div>
-              </button>
-            ))}
+                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                    <span className="truncate">{emp.officeBranch}</span>
+                    <span className="text-blue-600 font-medium shrink-0">
+                      View Basic Info
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

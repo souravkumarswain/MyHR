@@ -904,6 +904,15 @@ async function startServer() {
           (w) => w.employeeId === user.id && w.status === 'PENDING'
         ).length;
 
+    const pendingHelpdeskCount = canReview
+      ? db.tickets.filter((t) => t.status !== 'RESOLVED').length
+      : db.tickets.filter(
+          (t) => t.employeeId === user.id && t.status !== 'RESOLVED'
+        ).length;
+    const pendingRecruitmentCount = db.candidates.filter(
+      (c) => c.stage !== 'HIRED' && c.stage !== 'REJECTED'
+    ).length;
+
     const upcomingHolidays = db.holidays
       .filter((h) => h.date >= todayStr)
       .sort((a, b) => a.date.localeCompare(b.date))
@@ -913,6 +922,8 @@ async function startServer() {
       counts,
       pendingLeavesCount,
       pendingWfhCount,
+      pendingHelpdeskCount,
+      pendingRecruitmentCount,
       announcements: db.announcements.slice(0, 6),
       upcomingHolidays,
       teamSnapshot: publicTeam,
@@ -3050,6 +3061,7 @@ async function startServer() {
         'INTERVIEW',
         'OFFER',
         'HIRED',
+        'REJECTED',
       ];
       if (!stage || !validStages.includes(stage)) {
         res.status(400).json({ error: 'Valid candidate pipeline stage required.' });
