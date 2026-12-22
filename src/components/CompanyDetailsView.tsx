@@ -173,9 +173,9 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Identity Banner */}
-      <div className="bg-[#081116] text-white rounded-2xl p-6 sm:p-8 border border-slate-800 relative overflow-hidden">
+      <div className="bg-[#081116] text-white rounded-2xl p-5 sm:p-8 border border-slate-800 relative overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
           <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-5 max-w-3xl">
             <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border border-slate-700/80 bg-white/95 p-2 flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
@@ -243,7 +243,7 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row lg:flex-col items-start lg:items-end gap-3 shrink-0">
+          <div className="hidden lg:flex flex-col items-end gap-3 shrink-0">
             {user.role === 'ADMIN' && onEditInAdmin && (
               <button
                 type="button"
@@ -388,7 +388,7 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
 
       {/* Corporate Identity & Statutory Registrations */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4 min-w-0">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
               <Globe className="w-4 h-4 text-teal-600" />
@@ -478,7 +478,7 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
           </dl>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4 min-w-0">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
               <FileBadge2 className="w-4 h-4 text-teal-600" />
@@ -537,32 +537,32 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
 
       {/* Headquarters, Shift Policy & Office Branches */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-teal-600" />
-              Headquarters &amp; Attendance Policy
+        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4 min-w-0">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2 min-w-0">
+              <MapPin className="w-4 h-4 text-teal-600 shrink-0" />
+              <span className="truncate">Headquarters &amp; Attendance Policy</span>
             </h2>
-            <span className="px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-mono font-semibold">
+            <span className="px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-mono font-semibold shrink-0">
               {settings.radiusMeters}m geofence
             </span>
           </div>
 
           <div className="space-y-3 text-xs">
             <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200/80">
-              <p className="font-semibold text-slate-900">
+              <p className="font-semibold text-slate-900 break-words">
                 {settings.headquartersName}
               </p>
-              <p className="text-slate-600 mt-1 leading-relaxed">
+              <p className="text-slate-600 mt-1 leading-relaxed break-words">
                 {settings.address}
               </p>
-              <p className="font-mono text-[11px] text-slate-500 mt-2">
+              <p className="font-mono text-[11px] text-slate-500 mt-2 break-words">
                 GPS: {settings.latitude.toFixed(6)}, {settings.longitude.toFixed(6)} · Radius {settings.radiusMeters}m
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="p-3 rounded-lg border border-slate-200">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="p-2.5 sm:p-3 rounded-lg border border-slate-200 min-w-0">
                 <p className="text-[11px] text-slate-500">Shift Start</p>
                 <p className="font-mono font-bold text-slate-900 mt-0.5">
                   {settings.shiftStartTime}
@@ -608,7 +608,7 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4 min-w-0">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
               <Building2 className="w-4 h-4 text-teal-600" />

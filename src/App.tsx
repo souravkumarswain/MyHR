@@ -332,6 +332,8 @@ export default function App() {
     'expense',
     'performance',
     'engagement',
+    'asset',
+    'admin',
   ]);
   const mobileNavItems = navItems.filter(
     (item) => !MOBILE_HIDDEN_SECTIONS.has(item.id)
@@ -421,7 +423,7 @@ export default function App() {
   const safeCompanyLogoSrc = getSafeCompanyLogoSrc(settings.logoUrl);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="min-h-screen w-full max-w-full bg-slate-50 flex overflow-x-clip">
       {showAnniversaryModal && (
         <WorkAnniversaryModal
           user={user}
@@ -625,19 +627,19 @@ export default function App() {
       )}
 
       {/* Main Content Viewport */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0 max-w-full">
         {/* Top Header */}
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3 sm:px-8 py-3.5 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-700"
+              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-700 shrink-0"
               aria-label="Open navigation"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <div className="flex items-center gap-2 text-xs text-slate-500 truncate">
+            <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-slate-500 min-w-0">
               <button
                 type="button"
                 onClick={() => handleNavigate('company')}
@@ -653,7 +655,7 @@ export default function App() {
                 )}
                 <span className="truncate">{settings.companyName}</span>
               </button>
-              <span aria-hidden="true">/</span>
+              <span aria-hidden="true" className="shrink-0">/</span>
               <span className="truncate">{sectionTitleMap[activeNav]}</span>
             </div>
           </div>
@@ -673,7 +675,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 min-w-0 w-full max-w-7xl mx-auto p-4 sm:p-8 overflow-x-clip">
           {activeNav === 'home' && dashboard && (
             <DashboardHome
               token={token}

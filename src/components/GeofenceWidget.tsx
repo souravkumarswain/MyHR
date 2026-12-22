@@ -490,7 +490,7 @@ export const GeofenceWidget: React.FC<GeofenceWidgetProps> = ({
         </div>
 
         {/* Right: Interactive Spatial Geofence Radar & Telemetry */}
-        <div className="lg:col-span-5 rounded-xl bg-slate-900/70 border border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4">
+        <div className="lg:col-span-5 rounded-xl bg-slate-900/70 border border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0">
           {/* Interactive Mode Switcher */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -532,11 +532,11 @@ export const GeofenceWidget: React.FC<GeofenceWidgetProps> = ({
               <button
                 type="button"
                 onClick={() => setInspectRing((v) => !v)}
-                className="relative shrink-0 rounded-xl bg-slate-950/90 border border-slate-800 p-2 hover:border-teal-500/50 transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+                className="relative max-w-full shrink-0 rounded-xl bg-slate-950/90 border border-slate-800 p-2 hover:border-teal-500/50 transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
                 title="Click radar to toggle threshold rings"
                 aria-label="Interactive premises radar diagram"
               >
-                <svg width="176" height="176" viewBox="0 0 220 220">
+                <svg className="w-40 h-40 sm:w-[176px] sm:h-[176px] max-w-full" viewBox="0 0 220 220">
                   <defs>
                     <linearGradient id="sweepGrad" x1="0%" y1="0%" x2="100%" y2="0%">
                       <stop offset="0%" stopColor={tone.ringStroke} stopOpacity="0" />

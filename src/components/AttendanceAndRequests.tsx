@@ -273,10 +273,10 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
   const pendingWfh = wfhList.filter((w) => w.status === 'PENDING');
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Header & Segmented Sub-navigation */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 min-w-0">
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
             Attendance, Leaves & WFH
           </h1>
@@ -286,7 +286,7 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto max-w-full">
           {[
             { id: 'calendar', label: 'Attendance Log' },
             { id: 'leaves', label: 'Leaves' },
@@ -331,9 +331,9 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
       {/* TAB 1: Monthly Attendance Calendar & Excel Export */}
       {subTab === 'calendar' && (
         <div className="space-y-6">
-          <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 min-w-0">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 min-w-0">
+              <div className="min-w-0">
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">
                   Month
                 </label>
@@ -341,19 +341,19 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
                   type="month"
                   value={selectedMonth}
                   onChange={(e) => setSelectedMonth(e.target.value)}
-                  className="px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+                  className="w-full sm:w-auto px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
                 />
               </div>
 
               {canReview && (
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-medium text-slate-500 mb-1">
                     Employee
                   </label>
                   <select
                     value={selectedEmpId}
                     onChange={(e) => setSelectedEmpId(e.target.value)}
-                    className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    className="w-full sm:w-auto max-w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                   >
                     {employees.map((emp) => (
                       <option key={emp.id} value={emp.id}>
@@ -365,8 +365,8 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-4">
-              <div className="flex items-center gap-4 text-xs tabular-nums">
+            <div className="flex flex-wrap items-center gap-3 sm:gap-4 min-w-0">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
                 <span className="text-emerald-700 font-semibold">
                   Present: {summary.present}
                 </span>
@@ -414,15 +414,18 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
           )}
 
           {/* Calendar Grid */}
-          <div className="bg-white border border-slate-200 rounded-xl p-6">
-            <div className="grid grid-cols-7 gap-2 text-center text-xs font-semibold text-slate-500 pb-3 border-b border-slate-100">
+          <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-6 min-w-0">
+            <div className="grid grid-cols-7 gap-1 sm:gap-2 text-center text-[11px] sm:text-xs font-semibold text-slate-500 pb-2 sm:pb-3 border-b border-slate-100">
               {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
-                <div key={d}>{d}</div>
+                <div key={d} className="min-w-0">
+                  <span className="sm:hidden">{d[0]}</span>
+                  <span className="hidden sm:inline">{d}</span>
+                </div>
               ))}
             </div>
-            <div className="grid grid-cols-7 gap-2 mt-3">
+            <div className="grid grid-cols-7 gap-1 sm:gap-2 mt-2 sm:mt-3">
               {Array.from({ length: firstDow }).map((_, idx) => (
-                <div key={`empty-${idx}`} className="h-20 rounded-lg bg-slate-50/50" />
+                <div key={`empty-${idx}`} className="h-12 sm:h-20 rounded-md sm:rounded-lg bg-slate-50/50 min-w-0" />
               ))}
               {Array.from({ length: daysInMonth }).map((_, idx) => {
                 const day = idx + 1;
@@ -442,11 +445,28 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
                   : null;
 
                 const style = statusKey ? STATUS_STYLE[statusKey] : null;
+                const mobileShortLabel = hol
+                  ? 'Hol'
+                  : statusKey === 'PRESENT'
+                  ? 'P'
+                  : statusKey === 'LATE'
+                  ? 'L'
+                  : statusKey === 'ABSENT'
+                  ? 'A'
+                  : statusKey === 'WFH'
+                  ? 'WFH'
+                  : statusKey === 'LEAVE'
+                  ? 'Lv'
+                  : statusKey === 'HOLIDAY'
+                  ? 'Hol'
+                  : statusKey === 'WEEKEND'
+                  ? 'Wk'
+                  : '';
 
                 return (
                   <div
                     key={dateStr}
-                    className={`h-20 p-2 rounded-lg border flex flex-col justify-between text-left ${
+                    className={`h-12 sm:h-20 p-1 sm:p-2 rounded-md sm:rounded-lg border flex flex-col justify-between text-left min-w-0 overflow-hidden ${
                       statusKey === 'ABSENT'
                         ? 'bg-red-50/70 border-red-200'
                         : statusKey === 'LATE'
@@ -458,21 +478,22 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
                         : 'bg-white border-slate-200'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
+                    <div className="flex items-center justify-between gap-0.5 min-w-0">
+                      <span className="font-mono text-[11px] sm:text-xs font-semibold text-slate-800 tabular-nums">
                         {String(day).padStart(2, '0')}
                       </span>
                       {rec?.checkInTime && (
-                        <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                        <span className="hidden sm:inline font-mono text-[10px] text-slate-500 tabular-nums">
                           {rec.checkInTime}
                         </span>
                       )}
                     </div>
                     {style && (
                       <span
-                        className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border w-fit truncate max-w-full ${style.badge}`}
+                        className={`text-[9px] sm:text-[10px] font-semibold px-1 sm:px-1.5 py-0.5 rounded border w-full sm:w-fit truncate text-center sm:text-left ${style.badge}`}
                       >
-                        {hol ? hol.name : style.label}
+                        <span className="sm:hidden">{mobileShortLabel}</span>
+                        <span className="hidden sm:inline">{hol ? hol.name : style.label}</span>
                       </span>
                     )}
                   </div>
@@ -482,13 +503,69 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
           </div>
 
           {/* Tabular Punch Logs */}
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden min-w-0">
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <h2 className="font-display text-sm font-semibold text-slate-900">
                 Daily Punch Details ({loading ? 'Loading...' : `${records.length} logs`})
               </h2>
             </div>
-            <div className="overflow-x-auto">
+
+            {/* Mobile Card List (No Horizontal Scroll) */}
+            <div className="sm:hidden divide-y divide-slate-100">
+              {records.length === 0 ? (
+                <p className="py-8 px-4 text-center text-xs text-slate-500">
+                  No attendance logs recorded for this month yet.
+                </p>
+              ) : (
+                [...records]
+                  .sort((a, b) => b.date.localeCompare(a.date))
+                  .map((r) => {
+                    const st = STATUS_STYLE[r.status];
+                    return (
+                      <div key={r.id} className="p-4 space-y-2 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                            {r.date}
+                          </span>
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded border text-[11px] font-semibold ${st.badge}`}
+                          >
+                            {st.label}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-[11px] bg-slate-50 rounded-lg p-2.5 border border-slate-200/70">
+                          <div>
+                            <p className="text-slate-400">In</p>
+                            <p className="font-mono font-semibold text-slate-800 tabular-nums">
+                              {r.checkInTime || '—'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-slate-400">Out</p>
+                            <p className="font-mono font-semibold text-slate-800 tabular-nums">
+                              {r.checkOutTime || '—'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-slate-400">Hours</p>
+                            <p className="font-mono font-semibold text-slate-800 tabular-nums">
+                              {r.workHours ? `${r.workHours}h` : '—'}
+                            </p>
+                          </div>
+                        </div>
+                        {r.notes && (
+                          <p className="text-[11px] text-slate-600 break-words">
+                            {r.notes}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden sm:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
@@ -548,11 +625,18 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
       {/* TAB 2: Leaves */}
       {subTab === 'leaves' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-white border border-slate-200 rounded-xl p-6">
-            <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2 mb-4">
-              <Calendar className="w-4 h-4 text-blue-600" />
-              Apply for Leave
-            </h2>
+          <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 min-w-0">
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-teal-600" />
+                Apply for Leave
+              </h2>
+              {leaveBalance.appliedLevel && (
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200">
+                  {leaveBalance.appliedLevel}
+                </span>
+              )}
+            </div>
             <form onSubmit={handleSubmitLeave} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -575,8 +659,8 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
                   <option value="UNPAID">Loss of Pay (Unpaid)</option>
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     From
                   </label>
@@ -588,7 +672,7 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
                     className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     To
                   </label>
@@ -632,7 +716,7 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
             </form>
           </div>
 
-          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-6">
+          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 min-w-0">
             <h2 className="font-display text-base font-semibold text-slate-900 mb-4">
               My Leave History
             </h2>
@@ -683,7 +767,7 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
       {/* TAB 3: WFH Requests */}
       {subTab === 'wfh' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-white border border-slate-200 rounded-xl p-6">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 min-w-0">
             <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2 mb-2">
               <Laptop className="w-4 h-4 text-blue-600" />
               Raise WFH Request
@@ -693,8 +777,8 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
               automatically disabled on your approved dates.
             </p>
             <form onSubmit={handleSubmitWfh} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     From
                   </label>
@@ -706,7 +790,7 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
                     className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     To
                   </label>
@@ -741,7 +825,7 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
             </form>
           </div>
 
-          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-6">
+          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 min-w-0">
             <h2 className="font-display text-base font-semibold text-slate-900 mb-4">
               My WFH Requests
             </h2>
@@ -789,7 +873,7 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
       {/* TAB 4: HR / Admin Approvals Queue */}
       {subTab === 'approvals' && canReview && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white border border-slate-200 rounded-xl p-6">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 min-w-0">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-display text-base font-semibold text-slate-900">
                 Pending Leave Requests ({pendingLeaves.length})
@@ -855,7 +939,7 @@ export const AttendanceAndRequests: React.FC<AttendanceAndRequestsProps> = ({
             )}
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl p-6">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 min-w-0">
             <h2 className="font-display text-base font-semibold text-slate-900 mb-4">
               Pending WFH Requests ({pendingWfh.length})
             </h2>

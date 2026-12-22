@@ -184,10 +184,10 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
   const selectedMobileKpi = kpiCards.find((card) => card.id === activeMobileKpi) ?? null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Greeting Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <p className="text-xs font-medium text-slate-500">
             {user.department} · {user.designation} · {user.employeeCode}
           </p>
@@ -318,7 +318,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
       {/* Main Content Split: Team Today & Announcements + Holidays */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Team Today Snapshot (Basic public info only) */}
-        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-6">
+        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 min-w-0">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900">
@@ -380,7 +380,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
         </div>
 
         {/* Right Column: Announcements & Holidays */}
-        <div className="space-y-6">
+        <div className="space-y-6 min-w-0">
           <div className="bg-white border border-slate-200 rounded-xl p-6">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">

@@ -85,11 +85,11 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
   const renderOrgNode = (emp: PublicEmployee, depth = 0) => {
     const reports = employees.filter((e) => e.reportingManagerId === emp.id);
     return (
-      <div key={emp.id} className={depth > 0 ? 'ml-6 sm:ml-10 mt-3 pl-4 border-l border-slate-200' : ''}>
+      <div key={emp.id} className={depth > 0 ? 'ml-3 sm:ml-10 mt-3 pl-3 sm:pl-4 border-l border-slate-200 min-w-0' : 'min-w-0'}>
         <button
           type="button"
           onClick={() => setSelectedPeer(emp)}
-          className="w-full sm:w-auto min-w-[280px] text-left p-3.5 rounded-xl bg-white border border-slate-200 hover:border-blue-400 transition-colors flex items-center gap-3 cursor-pointer"
+          className="w-full sm:w-auto sm:min-w-[280px] text-left p-3.5 rounded-xl bg-white border border-slate-200 hover:border-blue-400 transition-colors flex items-center gap-3 cursor-pointer"
         >
           <EmployeeAvatar
             avatarUrl={emp.avatarUrl}
@@ -116,9 +116,9 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
+    <div className="space-y-6 min-w-0">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 min-w-0">
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
             Team Directory & Office Structure
           </h1>
@@ -128,7 +128,7 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto max-w-full">
           {[
             { id: 'people', label: 'Employee Directory' },
             { id: 'org', label: 'Org Chart' },
@@ -202,11 +202,11 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 min-w-0">
               <select
                 value={deptFilter}
                 onChange={(e) => setDeptFilter(e.target.value)}
-                className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                className="min-w-0 flex-1 sm:flex-initial w-full sm:w-auto max-w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
               >
                 <option value="ALL">All Departments</option>
                 {departments.map((d) => (
@@ -377,38 +377,40 @@ export const DirectoryAndStructure: React.FC<DirectoryAndStructureProps> = ({
       {/* TAB 4: Holidays & Policies */}
       {subTab === 'holidays' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center gap-2">
+          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden min-w-0">
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-center gap-2">
               <CalendarDays className="w-4 h-4 text-blue-600" />
               <h2 className="font-display text-base font-semibold text-slate-900">
                 Official Holiday Calendar
               </h2>
             </div>
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  <th className="py-3 px-5 font-semibold">Date</th>
-                  <th className="py-3 px-5 font-semibold">Occasion</th>
-                  <th className="py-3 px-5 font-semibold">Classification</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {holidays.map((hol) => (
-                  <tr key={hol.id}>
-                    <td className="py-3 px-5 font-mono text-slate-800 tabular-nums">
-                      {hol.date}
-                    </td>
-                    <td className="py-3 px-5 font-semibold text-slate-900">
-                      {hol.name}
-                    </td>
-                    <td className="py-3 px-5 text-slate-600">{hol.type}</td>
+            <div className="overflow-x-auto max-w-full">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                    <th className="py-2.5 px-3 sm:py-3 sm:px-5 font-semibold">Date</th>
+                    <th className="py-2.5 px-3 sm:py-3 sm:px-5 font-semibold">Occasion</th>
+                    <th className="py-2.5 px-3 sm:py-3 sm:px-5 font-semibold">Classification</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {holidays.map((hol) => (
+                    <tr key={hol.id}>
+                      <td className="py-2.5 px-3 sm:py-3 sm:px-5 font-mono text-slate-800 tabular-nums whitespace-nowrap">
+                        {hol.date}
+                      </td>
+                      <td className="py-2.5 px-3 sm:py-3 sm:px-5 font-semibold text-slate-900">
+                        {hol.name}
+                      </td>
+                      <td className="py-2.5 px-3 sm:py-3 sm:px-5 text-slate-600">{hol.type}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4 min-w-0">
             <h2 className="font-display text-base font-semibold text-slate-900">
               Workplace Policies
             </h2>

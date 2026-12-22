@@ -767,7 +767,7 @@ export const HelpdeskView: React.FC<HelpdeskViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       <div>
         <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
           Internal HR & IT Helpdesk
@@ -792,13 +792,13 @@ export const HelpdeskView: React.FC<HelpdeskViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <form
           onSubmit={handleRaiseTicket}
-          className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 h-fit"
+          className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4 h-fit min-w-0"
         >
           <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
             <LifeBuoy className="w-4 h-4 text-teal-600" />
             Raise Support Ticket
           </h2>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Category
@@ -865,7 +865,7 @@ export const HelpdeskView: React.FC<HelpdeskViewProps> = ({
           </button>
         </form>
 
-        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4 min-w-0">
           <h2 className="font-display text-base font-semibold text-slate-900">
             {canManage ? 'Company Helpdesk Queue' : 'My Support Tickets'} ({tickets.length})
           </h2>
@@ -917,9 +917,9 @@ export const HelpdeskView: React.FC<HelpdeskViewProps> = ({
                     </span>
                   </div>
 
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-900">{t.subject}</h3>
-                    <p className="text-xs text-slate-600 mt-1">{t.description}</p>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-slate-900 break-words">{t.subject}</h3>
+                    <p className="text-xs text-slate-600 mt-1 break-words">{t.description}</p>
                     <p className="text-[11px] text-slate-400 mt-1">
                       Raised by {t.employeeName} ({t.employeeCode}) · Desk: {t.assignedTo}
                     </p>

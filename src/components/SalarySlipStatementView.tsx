@@ -69,9 +69,9 @@ export const SalaryDetailsSlipCard: React.FC<SalaryDetailsSlipCardProps> = ({
   ];
 
   return (
-    <div className="bg-white border border-slate-300 rounded-xl overflow-hidden text-slate-900">
+    <div className="bg-white border border-slate-300 rounded-xl overflow-hidden text-slate-900 min-w-0">
       {/* Header Bar */}
-      <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+      <div className="px-3 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
         <h4 className="text-sm font-semibold tracking-wide text-slate-900 uppercase">
           SALARY DETAILS
         </h4>
@@ -81,7 +81,7 @@ export const SalaryDetailsSlipCard: React.FC<SalaryDetailsSlipCardProps> = ({
       </div>
 
       {/* Days Summary Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 px-5 py-4 border-b border-slate-200 text-xs">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 px-3 sm:px-5 py-4 border-b border-slate-200 text-xs">
         <div>
           <p className="text-slate-500 font-medium">Actual Payable Days</p>
           <p className="font-mono text-sm font-semibold text-slate-900 mt-1 tabular-nums">
@@ -111,17 +111,17 @@ export const SalaryDetailsSlipCard: React.FC<SalaryDetailsSlipCardProps> = ({
       </div>
 
       {/* Two-column Earnings vs Contributions + Taxes & Deductions */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-slate-200 text-xs">
+      <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-slate-200 text-[11px] sm:text-xs">
         {/* Left: EARNINGS */}
-        <div className="p-5 flex flex-col justify-between overflow-x-auto">
+        <div className="p-3 sm:p-5 flex flex-col justify-between overflow-x-auto max-w-full min-w-0">
           <table className="w-full border-collapse">
             <thead>
               <tr className="border-b border-slate-200 text-slate-900 uppercase tracking-wide">
-                <th className="text-left pb-2.5 pr-3 font-bold">EARNINGS</th>
-                <th className="text-right pb-2.5 pl-4 font-bold whitespace-nowrap">
+                <th className="text-left pb-2.5 pr-2 sm:pr-3 font-bold">EARNINGS</th>
+                <th className="text-right pb-2.5 pl-2 sm:pl-4 font-bold whitespace-nowrap">
                   Amount
                 </th>
-                <th className="text-right pb-2.5 pl-5 font-bold whitespace-nowrap">
+                <th className="text-right pb-2.5 pl-2.5 sm:pl-5 font-bold whitespace-nowrap">
                   YTD
                 </th>
               </tr>
@@ -129,13 +129,13 @@ export const SalaryDetailsSlipCard: React.FC<SalaryDetailsSlipCardProps> = ({
             <tbody className="divide-y divide-slate-100">
               {earningsRows.map((row) => (
                 <tr key={row.label}>
-                  <td className="py-2 pr-3 text-slate-700 align-middle">
+                  <td className="py-2 pr-2 sm:pr-3 text-slate-700 align-middle">
                     {row.label}
                   </td>
-                  <td className="py-2 pl-4 text-right font-mono text-slate-900 tabular-nums whitespace-nowrap align-middle">
+                  <td className="py-2 pl-2 sm:pl-4 text-right font-mono text-slate-900 tabular-nums whitespace-nowrap align-middle">
                     {formatAmountIN(row.amt)}
                   </td>
-                  <td className="py-2 pl-5 text-right font-mono text-slate-600 tabular-nums whitespace-nowrap align-middle">
+                  <td className="py-2 pl-2.5 sm:pl-5 text-right font-mono text-slate-600 tabular-nums whitespace-nowrap align-middle">
                     {formatAmountIN(row.ytdAmt)}
                   </td>
                 </tr>
@@ -143,11 +143,11 @@ export const SalaryDetailsSlipCard: React.FC<SalaryDetailsSlipCardProps> = ({
             </tbody>
             <tfoot>
               <tr className="border-t border-slate-200 font-bold text-slate-900">
-                <td className="pt-3 pr-3">Total Earnings (A)</td>
-                <td className="pt-3 pl-4 text-right font-mono tabular-nums whitespace-nowrap">
+                <td className="pt-3 pr-2 sm:pr-3">Total Earnings (A)</td>
+                <td className="pt-3 pl-2 sm:pl-4 text-right font-mono tabular-nums whitespace-nowrap">
                   {formatAmountIN(p.totalEarningsA)}
                 </td>
-                <td className="pt-3 pl-5 text-right font-mono tabular-nums whitespace-nowrap">
+                <td className="pt-3 pl-2.5 sm:pl-5 text-right font-mono tabular-nums whitespace-nowrap">
                   {formatAmountIN(ytd.totalEarningsA)}
                 </td>
               </tr>
@@ -156,40 +156,40 @@ export const SalaryDetailsSlipCard: React.FC<SalaryDetailsSlipCardProps> = ({
         </div>
 
         {/* Right: CONTRIBUTIONS + TAXES & DEDUCTIONS */}
-        <div className="p-5 space-y-5 overflow-x-auto">
+        <div className="p-3 sm:p-5 space-y-5 overflow-x-auto max-w-full min-w-0">
           {/* Contributions */}
           <table className="w-full border-collapse">
             <thead>
               <tr className="border-b border-slate-200 text-slate-900 uppercase tracking-wide">
-                <th className="text-left pb-2.5 pr-3 font-bold">
+                <th className="text-left pb-2.5 pr-2 sm:pr-3 font-bold">
                   CONTRIBUTIONS
                 </th>
-                <th className="text-right pb-2.5 pl-4 font-bold whitespace-nowrap">
+                <th className="text-right pb-2.5 pl-2 sm:pl-4 font-bold whitespace-nowrap">
                   Amount
                 </th>
-                <th className="text-right pb-2.5 pl-5 font-bold whitespace-nowrap">
+                <th className="text-right pb-2.5 pl-2.5 sm:pl-5 font-bold whitespace-nowrap">
                   YTD
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               <tr>
-                <td className="py-2 pr-3 text-slate-700">PF Employee</td>
-                <td className="py-2 pl-4 text-right font-mono text-slate-900 tabular-nums whitespace-nowrap">
+                <td className="py-2 pr-2 sm:pr-3 text-slate-700">PF Employee</td>
+                <td className="py-2 pl-2 sm:pl-4 text-right font-mono text-slate-900 tabular-nums whitespace-nowrap">
                   {formatAmountIN(p.pfEmployee)}
                 </td>
-                <td className="py-2 pl-5 text-right font-mono text-slate-600 tabular-nums whitespace-nowrap">
+                <td className="py-2 pl-2.5 sm:pl-5 text-right font-mono text-slate-600 tabular-nums whitespace-nowrap">
                   {formatAmountIN(ytd.pfEmployee)}
                 </td>
               </tr>
             </tbody>
             <tfoot>
               <tr className="border-t border-slate-200 font-bold text-slate-900">
-                <td className="pt-2.5 pr-3">Total Contributions (B)</td>
-                <td className="pt-2.5 pl-4 text-right font-mono tabular-nums whitespace-nowrap">
+                <td className="pt-2.5 pr-2 sm:pr-3">Total Contributions (B)</td>
+                <td className="pt-2.5 pl-2 sm:pl-4 text-right font-mono tabular-nums whitespace-nowrap">
                   {formatAmountIN(p.totalContributionsB)}
                 </td>
-                <td className="pt-2.5 pl-5 text-right font-mono tabular-nums whitespace-nowrap">
+                <td className="pt-2.5 pl-2.5 sm:pl-5 text-right font-mono tabular-nums whitespace-nowrap">
                   {formatAmountIN(ytd.totalContributionsB)}
                 </td>
               </tr>
@@ -200,13 +200,13 @@ export const SalaryDetailsSlipCard: React.FC<SalaryDetailsSlipCardProps> = ({
           <table className="w-full border-collapse">
             <thead>
               <tr className="border-b border-slate-200 text-slate-900 uppercase tracking-wide">
-                <th className="text-left pb-2.5 pr-3 font-bold">
+                <th className="text-left pb-2.5 pr-2 sm:pr-3 font-bold">
                   TAXES &amp; DEDUCTIONS
                 </th>
-                <th className="text-right pb-2.5 pl-4 font-bold whitespace-nowrap">
+                <th className="text-right pb-2.5 pl-2 sm:pl-4 font-bold whitespace-nowrap">
                   Amount
                 </th>
-                <th className="text-right pb-2.5 pl-5 font-bold whitespace-nowrap">
+                <th className="text-right pb-2.5 pl-2.5 sm:pl-5 font-bold whitespace-nowrap">
                   YTD
                 </th>
               </tr>
@@ -214,13 +214,13 @@ export const SalaryDetailsSlipCard: React.FC<SalaryDetailsSlipCardProps> = ({
             <tbody className="divide-y divide-slate-100">
               {taxDeductionRows.map((row) => (
                 <tr key={row.label}>
-                  <td className="py-2 pr-3 text-slate-700 align-middle">
+                  <td className="py-2 pr-2 sm:pr-3 text-slate-700 align-middle">
                     {row.label}
                   </td>
-                  <td className="py-2 pl-4 text-right font-mono text-slate-900 tabular-nums whitespace-nowrap align-middle">
+                  <td className="py-2 pl-2 sm:pl-4 text-right font-mono text-slate-900 tabular-nums whitespace-nowrap align-middle">
                     {formatAmountIN(row.amt)}
                   </td>
-                  <td className="py-2 pl-5 text-right font-mono text-slate-600 tabular-nums whitespace-nowrap align-middle">
+                  <td className="py-2 pl-2.5 sm:pl-5 text-right font-mono text-slate-600 tabular-nums whitespace-nowrap align-middle">
                     {formatAmountIN(row.ytdAmt)}
                   </td>
                 </tr>
@@ -228,13 +228,13 @@ export const SalaryDetailsSlipCard: React.FC<SalaryDetailsSlipCardProps> = ({
             </tbody>
             <tfoot>
               <tr className="border-t border-slate-200 font-bold text-slate-900">
-                <td className="pt-2.5 pr-3">
+                <td className="pt-2.5 pr-2 sm:pr-3">
                   Total Taxes &amp; Deductions (C)
                 </td>
-                <td className="pt-2.5 pl-4 text-right font-mono tabular-nums whitespace-nowrap">
+                <td className="pt-2.5 pl-2 sm:pl-4 text-right font-mono tabular-nums whitespace-nowrap">
                   {formatAmountIN(p.totalTaxesAndDeductionsC)}
                 </td>
-                <td className="pt-2.5 pl-5 text-right font-mono tabular-nums whitespace-nowrap">
+                <td className="pt-2.5 pl-2.5 sm:pl-5 text-right font-mono tabular-nums whitespace-nowrap">
                   {formatAmountIN(ytd.totalTaxesAndDeductionsC)}
                 </td>
               </tr>
@@ -244,8 +244,8 @@ export const SalaryDetailsSlipCard: React.FC<SalaryDetailsSlipCardProps> = ({
       </div>
 
       {/* Net Salary Payable Box */}
-      <div className="mx-5 mb-4 p-4 rounded-lg bg-slate-100 border border-slate-200 space-y-2.5 text-xs">
-        <div className="flex items-center justify-between gap-4">
+      <div className="mx-3 sm:mx-5 mb-4 p-3.5 sm:p-4 rounded-lg bg-slate-100 border border-slate-200 space-y-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-4">
           <span className="font-semibold text-slate-800">
             Net Salary Payable ( A - B - C )
           </span>
@@ -264,13 +264,13 @@ export const SalaryDetailsSlipCard: React.FC<SalaryDetailsSlipCardProps> = ({
         </div>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
           <span className="text-slate-600 font-medium">Net Salary in words</span>
-          <span className="font-semibold text-slate-900 sm:text-right">
+          <span className="font-semibold text-slate-900 sm:text-right break-words">
             {p.netSalaryInWords}
           </span>
         </div>
       </div>
 
-      <p className="px-5 pb-4 text-[11px] font-semibold italic text-slate-700">
+      <p className="px-3 sm:px-5 pb-4 text-[11px] font-semibold italic text-slate-700">
         **Note : All amounts displayed in this payslip are in {currency}
       </p>
     </div>
@@ -290,8 +290,8 @@ export const IncomeTaxComputationSheet: React.FC<
   const tc = statement.taxComputation;
 
   return (
-    <div className="space-y-4">
-      <div className="bg-white border border-slate-400 text-slate-900 overflow-x-auto">
+    <div className="space-y-4 min-w-0 max-w-full">
+      <div className="bg-white border border-slate-400 text-slate-900 overflow-x-auto max-w-full">
         <div className="min-w-[680px]">
           {/* Title Row */}
           <div className="py-2 px-3 text-center font-bold text-sm border-b border-slate-400 bg-slate-50">
