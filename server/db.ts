@@ -95,9 +95,41 @@ export interface MultiCompanyStore {
   companies: DatabaseState[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+const DATA_DIR = process.env.MYHR_DATA_DIR?.trim()
+  ? path.resolve(process.env.MYHR_DATA_DIR.trim())
+  : IS_SERVERLESS
+  ? '/tmp/myhr-data'
+  : path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'myhr-db.json');
 const VAULT_KEY_FILE = path.join(DATA_DIR, '.vault-key');
+const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session-secret');
+
+export function getSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) {
+    return envSecret;
+  }
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  }
+  if (fs.existsSync(SESSION_SECRET_FILE)) {
+    try {
+      fs.chmodSync(SESSION_SECRET_FILE, 0o600);
+    } catch {
+      // ignore chmod errors on unsupported filesystems
+    }
+    const raw = fs.readFileSync(SESSION_SECRET_FILE, 'utf-8').trim();
+    if (/^[0-9a-f]{64}$/i.test(raw)) {
+      return raw;
+    }
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(SESSION_SECRET_FILE, generated, { mode: 0o600 });
+  return generated;
+}
 
 function getVaultKey(): Buffer {
   const envKey = process.env.PASSWORD_VAULT_KEY?.trim();
