@@ -40,6 +40,10 @@ import type {
   WorkMode,
 } from '../types';
 import { apiFetch, formatCurrency } from '../lib/api';
+import {
+  getSafeCompanyLogoSrc,
+  readCompanyLogoFileAsDataUrl,
+} from '../lib/companyLogo';
 import { computePayrollAndTaxStatement } from '../lib/payrollTaxEngine';
 import { AdminTaxPayrollModal } from './AdminTaxPayrollModal';
 import { BankNameCombobox } from './BankNameCombobox';
@@ -96,6 +100,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
   // Company Details & Corporate Profile Form
   const [companyName, setCompanyName] = useState(settings.companyName);
+  const [logoUrl, setLogoUrl] = useState(settings.logoUrl || '');
   const [tagline, setTagline] = useState(settings.tagline || '');
   const [legalName, setLegalName] = useState(settings.legalName || '');
   const [companyType, setCompanyType] = useState(settings.companyType || 'Private Limited');
@@ -128,6 +133,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
   useEffect(() => {
     setCompanyName(settings.companyName);
+    setLogoUrl(settings.logoUrl || '');
     setTagline(settings.tagline || '');
     setLegalName(settings.legalName || '');
     setCompanyType(settings.companyType || 'Private Limited');
@@ -340,6 +346,7 @@ const getTodayIsoLocal = () => {
         method: 'PUT',
         body: JSON.stringify({
           companyName,
+          logoUrl,
           tagline,
           legalName,
           companyType,
@@ -1403,6 +1410,75 @@ const getTodayIsoLocal = () => {
           <span className="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-mono font-semibold self-start sm:self-auto">
             Code: {settings.companyCode || 'MYHR'}
           </span>
+        </div>
+
+        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="w-14 h-14 rounded-xl border border-slate-200 bg-white p-1.5 flex items-center justify-center shrink-0 overflow-hidden">
+            {getSafeCompanyLogoSrc(logoUrl) ? (
+              <img
+                src={getSafeCompanyLogoSrc(logoUrl)!}
+                alt={`${companyName || 'Company'} logo preview`}
+                className="w-full h-full object-contain"
+              />
+            ) : (
+              <Building2 className="w-6 h-6 text-slate-400" />
+            )}
+          </div>
+          <div className="flex-1 space-y-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-medium text-slate-700">
+                Company Logo (Displayed in Company Details &amp; Sidebar)
+              </label>
+              <div className="flex items-center gap-2">
+                <label className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-teal-600" />
+                  Upload Logo
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      try {
+                        const dataUrl = await readCompanyLogoFileAsDataUrl(file);
+                        setLogoUrl(dataUrl);
+                      } catch (err) {
+                        setFeedback({
+                          type: 'err',
+                          text:
+                            err instanceof Error
+                              ? err.message
+                              : 'Could not read logo image.',
+                        });
+                      }
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+                {logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setLogoUrl('')}
+                    className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] font-semibold text-red-700 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              type="text"
+              value={logoUrl.startsWith('data:image/') ? '' : logoUrl}
+              onChange={(e) => setLogoUrl(e.target.value)}
+              placeholder={
+                logoUrl.startsWith('data:image/')
+                  ? 'Uploaded image ready — click Save Company Details to apply'
+                  : 'Or paste logo image URL (https://...)'
+              }
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

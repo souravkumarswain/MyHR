@@ -10,10 +10,13 @@ import {
   ExternalLink,
   FileBadge2,
   Globe,
+  ImagePlus,
   Mail,
   MapPin,
   Phone,
   ShieldCheck,
+  Trash2,
+  Upload,
   Users,
 } from 'lucide-react';
 import type {
@@ -23,13 +26,20 @@ import type {
   PrivateEmployee,
   PublicEmployee,
 } from '../types';
+import { apiFetch } from '../lib/api';
+import {
+  getSafeCompanyLogoSrc,
+  readCompanyLogoFileAsDataUrl,
+} from '../lib/companyLogo';
 
 interface CompanyDetailsViewProps {
+  token: string;
   user: PrivateEmployee;
   settings: OfficeSettings;
   branches: OfficeBranch[];
   departments: Department[];
   employees: PublicEmployee[];
+  onUpdated?: () => void;
   onEditInAdmin?: () => void;
 }
 
@@ -59,16 +69,28 @@ function getSafeWebsiteHref(raw?: string): string | null {
 }
 
 export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
+  token,
   user,
   settings,
   branches,
   departments,
   employees,
+  onUpdated,
   onEditInAdmin,
 }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [logoInputUrl, setLogoInputUrl] = useState(() => {
+    const cur = (settings.logoUrl || '').trim();
+    return cur.startsWith('data:image/') ? '' : cur;
+  });
+  const [savingLogo, setSavingLogo] = useState(false);
+  const [logoFeedback, setLogoFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   const safeWebsiteHref = getSafeWebsiteHref(settings.website);
+  const safeLogoSrc = getSafeCompanyLogoSrc(settings.logoUrl);
   const workingDays = Array.isArray(settings.workingDays) && settings.workingDays.length > 0
     ? settings.workingDays
     : [1, 2, 3, 4, 5];
@@ -80,6 +102,67 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
     setTimeout(() => {
       setCopiedKey((prev) => (prev === key ? null : prev));
     }, 1800);
+  };
+
+  const persistLogo = async (nextLogoUrl: string, okText: string) => {
+    setLogoFeedback(null);
+    setSavingLogo(true);
+    try {
+      await apiFetch('/api/admin/settings', token, {
+        method: 'PUT',
+        body: JSON.stringify({ logoUrl: nextLogoUrl }),
+      });
+      if (!nextLogoUrl.startsWith('data:image/')) {
+        setLogoInputUrl(nextLogoUrl);
+      } else {
+        setLogoInputUrl('');
+      }
+      setLogoFeedback({ type: 'ok', text: okText });
+      onUpdated?.();
+    } catch (err) {
+      setLogoFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to update company logo.',
+      });
+    } finally {
+      setSavingLogo(false);
+    }
+  };
+
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLogoFeedback(null);
+    try {
+      const dataUrl = await readCompanyLogoFileAsDataUrl(file);
+      await persistLogo(dataUrl, 'Company logo uploaded and updated.');
+    } catch (err) {
+      setLogoFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not load selected logo file.',
+      });
+    }
+  };
+
+  const handleLogoUrlSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = logoInputUrl.trim();
+    if (!trimmed) {
+      setLogoFeedback({
+        type: 'err',
+        text: 'Please upload a logo image or enter a valid http/https image URL.',
+      });
+      return;
+    }
+    if (!getSafeCompanyLogoSrc(trimmed)) {
+      setLogoFeedback({
+        type: 'err',
+        text: 'Please enter a valid http:// or https:// image URL.',
+      });
+      return;
+    }
+    await persistLogo(trimmed, 'Company logo URL saved.');
   };
 
   const statutoryItems = [
@@ -94,56 +177,70 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
       {/* Identity Banner */}
       <div className="bg-[#081116] text-white rounded-2xl p-6 sm:p-8 border border-slate-800 relative overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
-          <div className="space-y-3 max-w-3xl">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-teal-500/15 border border-teal-500/30 text-teal-300 text-[11px] font-mono font-semibold">
-                <Building2 className="w-3.5 h-3.5" />
-                {settings.companyCode || 'COMPANY'}
-              </span>
-              {settings.companyType && (
-                <span className="px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-medium">
-                  {settings.companyType}
-                </span>
-              )}
-              {settings.industry && (
-                <span className="px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-300 text-[11px]">
-                  {settings.industry}
-                </span>
-              )}
-              {settings.foundedYear && (
-                <span className="px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-300 text-[11px] font-mono">
-                  Est. {settings.foundedYear}
-                </span>
+          <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-5 max-w-3xl">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border border-slate-700/80 bg-white/95 p-2 flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
+              {safeLogoSrc ? (
+                <img
+                  src={safeLogoSrc}
+                  alt={`${settings.companyName} logo`}
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <Building2 className="w-8 h-8 text-slate-500" />
               )}
             </div>
 
-            <div>
-              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
-                {settings.companyName}
-              </h1>
-              {settings.legalName &&
-                settings.legalName.trim().toLowerCase() !==
-                  settings.companyName.trim().toLowerCase() && (
-                  <p className="text-xs text-slate-400 mt-1">
-                    Registered Legal Entity: <span className="text-slate-200 font-medium">{settings.legalName}</span>
+            <div className="space-y-3 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-teal-500/15 border border-teal-500/30 text-teal-300 text-[11px] font-mono font-semibold">
+                  <Building2 className="w-3.5 h-3.5" />
+                  {settings.companyCode || 'COMPANY'}
+                </span>
+                {settings.companyType && (
+                  <span className="px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-medium">
+                    {settings.companyType}
+                  </span>
+                )}
+                {settings.industry && (
+                  <span className="px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-300 text-[11px]">
+                    {settings.industry}
+                  </span>
+                )}
+                {settings.foundedYear && (
+                  <span className="px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-slate-300 text-[11px] font-mono">
+                    Est. {settings.foundedYear}
+                  </span>
+                )}
+              </div>
+
+              <div>
+                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
+                  {settings.companyName}
+                </h1>
+                {settings.legalName &&
+                  settings.legalName.trim().toLowerCase() !==
+                    settings.companyName.trim().toLowerCase() && (
+                    <p className="text-xs text-slate-400 mt-1">
+                      Registered Legal Entity: <span className="text-slate-200 font-medium">{settings.legalName}</span>
+                    </p>
+                  )}
+                {settings.tagline && (
+                  <p className="text-sm text-teal-300/90 mt-1.5 font-medium">
+                    {settings.tagline}
                   </p>
                 )}
-              {settings.tagline && (
-                <p className="text-sm text-teal-300/90 mt-1.5 font-medium">
-                  {settings.tagline}
+              </div>
+
+              {settings.aboutCompany ? (
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed pt-1">
+                  {settings.aboutCompany}
+                </p>
+              ) : (
+                <p className="text-xs text-slate-400 pt-1">
+                  Official organization profile, headquarters, statutory registrations, and work schedule configured for {settings.companyName}.
                 </p>
               )}
             </div>
-
-            {settings.aboutCompany ? (
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed pt-1">
-                {settings.aboutCompany}
-              </p>
-            ) : (
-              <p className="text-xs text-slate-400 pt-1">
-                Official organization profile, headquarters, statutory registrations, and work schedule configured for {settings.companyName}.
-              </p>
-            )}
           </div>
 
           <div className="flex flex-col sm:flex-row lg:flex-col items-start lg:items-end gap-3 shrink-0">
@@ -200,6 +297,94 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Company Logo Upload / URL Input (Admin Only) */}
+      {user.role === 'ADMIN' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+                <ImagePlus className="w-4 h-4 text-teal-600" />
+                Company Logo
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Upload a company logo (PNG, JPG, WEBP, GIF) or paste a direct image URL to display across the workspace.
+              </p>
+            </div>
+            {safeLogoSrc && (
+              <button
+                type="button"
+                disabled={savingLogo}
+                onClick={() => persistLogo('', 'Company logo removed.')}
+                className="self-start sm:self-auto px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Remove Logo
+              </button>
+            )}
+          </div>
+
+          {logoFeedback && (
+            <div
+              className={`p-3 rounded-lg border text-xs font-medium ${
+                logoFeedback.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-700'
+              }`}
+            >
+              {logoFeedback.text}
+            </div>
+          )}
+
+          <div className="flex flex-col md:flex-row md:items-center gap-4">
+            <div className="flex items-center gap-3 shrink-0">
+              <div className="w-14 h-14 rounded-xl border border-slate-200 bg-slate-50 p-1.5 flex items-center justify-center overflow-hidden">
+                {safeLogoSrc ? (
+                  <img
+                    src={safeLogoSrc}
+                    alt={`${settings.companyName} logo preview`}
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <Building2 className="w-6 h-6 text-slate-400" />
+                )}
+              </div>
+              <label className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap">
+                <Upload className="w-3.5 h-3.5 text-teal-600" />
+                {savingLogo ? 'Uploading...' : 'Upload Logo'}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  disabled={savingLogo}
+                  onChange={handleLogoFileChange}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+
+            <form
+              onSubmit={handleLogoUrlSubmit}
+              className="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+            >
+              <input
+                type="url"
+                value={logoInputUrl}
+                onChange={(e) => setLogoInputUrl(e.target.value)}
+                placeholder="Or paste company logo image URL (https://...)"
+                aria-label="Company logo URL"
+                className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              />
+              <button
+                type="submit"
+                disabled={savingLogo}
+                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                {savingLogo ? 'Saving...' : 'Save Logo'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Corporate Identity & Statutory Registrations */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

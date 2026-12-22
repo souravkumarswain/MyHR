@@ -2463,6 +2463,35 @@ async function startServer() {
     if (typeof body.companyName === 'string' && body.companyName.trim()) {
       db.settings.companyName = body.companyName.trim().slice(0, 80);
     }
+    if (typeof body.logoUrl === 'string') {
+      const trimmedLogo = body.logoUrl.trim();
+      if (!trimmedLogo) {
+        db.settings.logoUrl = '';
+      } else if (
+        /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmedLogo) &&
+        trimmedLogo.length <= 450000
+      ) {
+        db.settings.logoUrl = trimmedLogo;
+      } else {
+        let validHttpUrl = false;
+        try {
+          const parsed = new URL(trimmedLogo);
+          validHttpUrl =
+            (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+            trimmedLogo.length <= 500;
+        } catch {
+          validHttpUrl = false;
+        }
+        if (!validHttpUrl) {
+          res.status(400).json({
+            error:
+              'Company logo must be a valid image upload (PNG, JPG, WEBP, GIF) or http/https image URL.',
+          });
+          return;
+        }
+        db.settings.logoUrl = trimmedLogo;
+      }
+    }
     if (typeof body.tagline === 'string') {
       db.settings.tagline = body.tagline.trim().slice(0, 140);
     }

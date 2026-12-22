@@ -153,6 +153,7 @@ export interface PrivateEmployee extends PublicEmployee {
 export interface OfficeSettings {
   companyCode?: string;
   companyName: string;
+  logoUrl?: string;
   tagline: string;
   legalName?: string;
   companyType?: string;

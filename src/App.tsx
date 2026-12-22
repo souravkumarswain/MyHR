@@ -32,6 +32,7 @@ import type {
   PublicEmployee,
 } from './types';
 import { apiFetch } from './lib/api';
+import { getSafeCompanyLogoSrc } from './lib/companyLogo';
 import { LandingPage } from './components/LandingPage';
 import { PortalLogin } from './components/PortalLogin';
 import { DashboardHome, type NavSection } from './components/DashboardHome';
@@ -417,6 +418,8 @@ export default function App() {
     return null;
   };
 
+  const safeCompanyLogoSrc = getSafeCompanyLogoSrc(settings.logoUrl);
+
   return (
     <div className="min-h-screen bg-slate-50 flex">
       {showAnniversaryModal && (
@@ -499,11 +502,19 @@ export default function App() {
                     : 'text-slate-200 group-hover:text-white'
                 }`}
               >
-                <Building2
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    activeNav === 'company' ? 'text-teal-400' : 'text-slate-400'
-                  }`}
-                />
+                {safeCompanyLogoSrc ? (
+                  <img
+                    src={safeCompanyLogoSrc}
+                    alt={`${settings.companyName} logo`}
+                    className="w-5 h-5 rounded bg-white/95 object-contain p-0.5 shrink-0"
+                  />
+                ) : (
+                  <Building2
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      activeNav === 'company' ? 'text-teal-400' : 'text-slate-400'
+                    }`}
+                  />
+                )}
                 <span className="truncate">{settings.companyName}</span>
               </p>
               <ChevronRight
@@ -583,7 +594,15 @@ export default function App() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <p className="flex items-center gap-1.5 min-w-0 font-semibold text-slate-200">
-                    <Building2 className="w-3.5 h-3.5 shrink-0 text-teal-400" />
+                    {safeCompanyLogoSrc ? (
+                      <img
+                        src={safeCompanyLogoSrc}
+                        alt={`${settings.companyName} logo`}
+                        className="w-5 h-5 rounded bg-white/95 object-contain p-0.5 shrink-0"
+                      />
+                    ) : (
+                      <Building2 className="w-3.5 h-3.5 shrink-0 text-teal-400" />
+                    )}
                     <span className="truncate">{settings.companyName}</span>
                   </p>
                   <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-500" />
@@ -622,10 +641,17 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleNavigate('company')}
-                className="font-medium text-slate-900 hover:text-teal-700 truncate cursor-pointer"
+                className="font-medium text-slate-900 hover:text-teal-700 inline-flex items-center gap-1.5 min-w-0 truncate cursor-pointer"
                 title="View Company Details"
               >
-                {settings.companyName}
+                {safeCompanyLogoSrc && (
+                  <img
+                    src={safeCompanyLogoSrc}
+                    alt={`${settings.companyName} logo`}
+                    className="w-5 h-5 rounded border border-slate-200 bg-white object-contain p-0.5 shrink-0"
+                  />
+                )}
+                <span className="truncate">{settings.companyName}</span>
               </button>
               <span aria-hidden="true">/</span>
               <span className="truncate">{sectionTitleMap[activeNav]}</span>
@@ -753,11 +779,13 @@ export default function App() {
 
           {activeNav === 'company' && (
             <CompanyDetailsView
+              token={token}
               user={user}
               settings={settings}
               branches={branches}
               departments={departments}
               employees={employees}
+              onUpdated={() => loadWorkspace(token)}
               onEditInAdmin={
                 user.role === 'ADMIN'
                   ? () => handleNavigate('admin', 'company')

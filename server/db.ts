@@ -533,6 +533,7 @@ function createInitialState(): DatabaseState {
     settings: {
       companyCode: 'MYHR',
       companyName: 'MyHR Workforce Systems',
+      logoUrl: '',
       tagline: 'Unified People, Attendance & Payroll Workspace',
       legalName: 'MyHR Workforce Systems Pvt. Ltd.',
       companyType: 'Private Limited',
@@ -1163,6 +1164,7 @@ export function createNewCompanyWorkspace(params: {
     settings: {
       companyCode: code,
       companyName: params.companyName.trim().slice(0, 80),
+      logoUrl: '',
       tagline: 'Unified People, Attendance & Payroll Workspace',
       legalName: params.companyName.trim().slice(0, 120),
       companyType: 'Private Limited',
