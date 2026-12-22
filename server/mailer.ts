@@ -9,6 +9,27 @@ export const UAN_REGEX = /^\d{12}$/;
 export const WORK_EMAIL_REGEX =
   /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getSafePortalUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // ignore invalid url
+  }
+  return 'https://localhost';
+}
+
 export async function checkEmailDomainMx(
   email: string
 ): Promise<{ mxVerified: boolean; mxHost?: string }> {
@@ -66,6 +87,16 @@ export async function dispatchPortalRegistrationConfirmation(params: {
         },
       });
 
+      const safePortalUrl = getSafePortalUrl(params.portalUrl);
+      const htmlCompanyName = escapeHtml(params.companyName);
+      const htmlRecipientEmail = escapeHtml(params.recipientEmail);
+      const htmlCompanyCode = escapeHtml(params.companyCode);
+      const htmlEmployeeCode = escapeHtml(params.employeeCode);
+      const htmlDesignation = escapeHtml(params.designation);
+      const htmlDepartment = escapeHtml(params.department);
+      const htmlJoiningDate = escapeHtml(params.joiningDate);
+      const htmlPortalUrl = escapeHtml(safePortalUrl);
+
       const info = await transporter.sendMail({
         from: smtpFrom,
         to: params.recipientEmail,
@@ -80,22 +111,22 @@ export async function dispatchPortalRegistrationConfirmation(params: {
           `Work Email: ${params.recipientEmail}`,
           `Designation: ${params.designation} (${params.department})`,
           `Official DOJ: ${params.joiningDate}`,
-          `Portal URL: ${params.portalUrl}`,
+          `Portal URL: ${safePortalUrl}`,
           '',
           'Please sign in with your Employee ID and the initial password provided by your HR/Admin team.',
         ].join('\n'),
         html: `
           <div style="font-family:Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
-            <h2 style="margin:0 0 8px;color:#0f172a;">Welcome to ${params.companyName}</h2>
+            <h2 style="margin:0 0 8px;color:#0f172a;">Welcome to ${htmlCompanyName}</h2>
             <p style="margin:0 0 16px;color:#475569;font-size:14px;">
-              Your work email <strong>${params.recipientEmail}</strong> has been verified and registered into the company portal.
+              Your work email <strong>${htmlRecipientEmail}</strong> has been verified and registered into the company portal.
             </p>
             <table style="width:100%;border-collapse:collapse;font-size:13px;background:#f8fafc;border-radius:8px;">
-              <tr><td style="padding:8px 12px;color:#64748b;">Company Code</td><td style="padding:8px 12px;font-weight:600;color:#0f172a;">${params.companyCode}</td></tr>
-              <tr><td style="padding:8px 12px;color:#64748b;">Employee ID</td><td style="padding:8px 12px;font-weight:600;color:#0f172a;">${params.employeeCode}</td></tr>
-              <tr><td style="padding:8px 12px;color:#64748b;">Designation</td><td style="padding:8px 12px;font-weight:600;color:#0f172a;">${params.designation} (${params.department})</td></tr>
-              <tr><td style="padding:8px 12px;color:#64748b;">Actual DOJ</td><td style="padding:8px 12px;font-weight:600;color:#0f172a;">${params.joiningDate}</td></tr>
-              <tr><td style="padding:8px 12px;color:#64748b;">Portal URL</td><td style="padding:8px 12px;"><a href="${params.portalUrl}" style="color:#0d9488;">${params.portalUrl}</a></td></tr>
+              <tr><td style="padding:8px 12px;color:#64748b;">Company Code</td><td style="padding:8px 12px;font-weight:600;color:#0f172a;">${htmlCompanyCode}</td></tr>
+              <tr><td style="padding:8px 12px;color:#64748b;">Employee ID</td><td style="padding:8px 12px;font-weight:600;color:#0f172a;">${htmlEmployeeCode}</td></tr>
+              <tr><td style="padding:8px 12px;color:#64748b;">Designation</td><td style="padding:8px 12px;font-weight:600;color:#0f172a;">${htmlDesignation} (${htmlDepartment})</td></tr>
+              <tr><td style="padding:8px 12px;color:#64748b;">Actual DOJ</td><td style="padding:8px 12px;font-weight:600;color:#0f172a;">${htmlJoiningDate}</td></tr>
+              <tr><td style="padding:8px 12px;color:#64748b;">Portal URL</td><td style="padding:8px 12px;"><a href="${htmlPortalUrl}" style="color:#0d9488;">${htmlPortalUrl}</a></td></tr>
             </table>
           </div>
         `,
@@ -113,12 +144,12 @@ export async function dispatchPortalRegistrationConfirmation(params: {
         subject,
         deliveryMode: 'SMTP',
         status: 'SENT',
-        portalUrl: params.portalUrl,
+        portalUrl: safePortalUrl,
         sentAt,
         messageId: info.messageId,
       };
-    } catch (err) {
-      console.error('SMTP registration confirmation error:', err);
+    } catch {
+      console.error('SMTP registration confirmation delivery failed.');
     }
   }
 

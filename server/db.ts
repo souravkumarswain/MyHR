@@ -35,6 +35,7 @@ export interface StoredEmployee {
   employeeCode: string;
   passwordHash: string;
   passwordVault?: string;
+  tokenVersion?: number;
   fullName: string;
   email: string;
   personalEmail: string;
@@ -104,9 +105,14 @@ function getVaultKey(): Buffer {
     return crypto.createHash('sha256').update(envKey).digest();
   }
   if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   }
   if (fs.existsSync(VAULT_KEY_FILE)) {
+    try {
+      fs.chmodSync(VAULT_KEY_FILE, 0o600);
+    } catch {
+      // ignore chmod errors on unsupported filesystems
+    }
     const raw = fs.readFileSync(VAULT_KEY_FILE, 'utf-8').trim();
     if (/^[0-9a-f]{64}$/i.test(raw)) {
       return Buffer.from(raw, 'hex');
@@ -151,7 +157,9 @@ export function decryptPasswordVault(vault?: string): string | null {
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  const derived = crypto
+    .scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 })
+    .toString('hex');
   return `${salt}:${derived}`;
 }
 
@@ -160,7 +168,11 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   const [salt, keyHex] = storedHash.split(':');
   if (!salt || !keyHex) return false;
   const keyBuffer = Buffer.from(keyHex, 'hex');
-  const derivedBuffer = crypto.scryptSync(password, salt, 64);
+  const derivedBuffer = crypto.scryptSync(password, salt, 64, {
+    N: 16384,
+    r: 8,
+    p: 1,
+  });
   if (keyBuffer.length !== derivedBuffer.length) return false;
   return crypto.timingSafeEqual(keyBuffer, derivedBuffer);
 }
@@ -991,9 +1003,20 @@ let cachedStore: MultiCompanyStore | null = null;
 export function getStore(): MultiCompanyStore {
   if (cachedStore) return cachedStore;
   if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  } else {
+    try {
+      fs.chmodSync(DATA_DIR, 0o700);
+    } catch {
+      // ignore chmod errors on unsupported filesystems
+    }
   }
   if (fs.existsSync(DB_FILE)) {
+    try {
+      fs.chmodSync(DB_FILE, 0o600);
+    } catch {
+      // ignore chmod errors on unsupported filesystems
+    }
     try {
       const raw = fs.readFileSync(DB_FILE, 'utf-8');
       const parsed = JSON.parse(raw) as Partial<MultiCompanyStore> & Partial<DatabaseState>;
@@ -1114,12 +1137,26 @@ export function getStore(): MultiCompanyStore {
 
 export function saveStore(store: MultiCompanyStore): void {
   if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  } else {
+    try {
+      fs.chmodSync(DATA_DIR, 0o700);
+    } catch {
+      // ignore chmod errors on unsupported filesystems
+    }
   }
   cachedStore = store;
-  const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf-8');
+  const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), {
+    encoding: 'utf-8',
+    mode: 0o600,
+  });
   fs.renameSync(tmpFile, DB_FILE);
+  try {
+    fs.chmodSync(DB_FILE, 0o600);
+  } catch {
+    // ignore chmod errors on unsupported filesystems
+  }
 }
 
 export function getCompanyByIdOrCode(idOrCode?: string): DatabaseState {

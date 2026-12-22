@@ -147,13 +147,44 @@ interface EmployeeAvatarProps {
   emojiTextClass?: string;
 }
 
+function getSafeAvatarSrc(raw?: string): string | null {
+  const val = (raw || '').trim();
+  if (!val || val.startsWith('emoji:')) return null;
+  if (
+    (val.startsWith('/assets/') || val.startsWith('/src/assets/')) &&
+    val.length <= 300 &&
+    !/[<>'"\s]/.test(val)
+  ) {
+    return val;
+  }
+  if (
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(val) &&
+    val.length <= 450000
+  ) {
+    return val;
+  }
+  try {
+    const parsed = new URL(val);
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if ((parsed.protocol === 'https:' || isLocalHttp) && val.length <= 500) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export const EmployeeAvatar: React.FC<EmployeeAvatarProps> = ({
   avatarUrl,
   gender,
   name,
   className = 'w-10 h-10 rounded-full border border-slate-200 shrink-0',
 }) => {
-  if (isEmojiPlaceholder(avatarUrl)) {
+  const safeSrc = getSafeAvatarSrc(avatarUrl);
+  if (isEmojiPlaceholder(avatarUrl) || !safeSrc) {
     const showFemale = isFemaleAvatar(avatarUrl, gender);
     return (
       <div
@@ -168,7 +199,7 @@ export const EmployeeAvatar: React.FC<EmployeeAvatarProps> = ({
 
   return (
     <img
-      src={avatarUrl}
+      src={safeSrc}
       alt={name}
       referrerPolicy="no-referrer"
       className={`${className} object-cover`}

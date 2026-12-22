@@ -4,12 +4,13 @@ import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import {
   createNewCompanyWorkspace,
   decryptPasswordVault,
   encryptPasswordVault,
   findCompanyExact,
-  getCompanyByIdOrCode,
   getDb,
   getLocalDateStr,
   getStore,
@@ -48,7 +49,7 @@ import type {
   WorkMode,
 } from './src/types.ts';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const SESSION_SECRET =
   process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
@@ -57,12 +58,61 @@ interface TokenPayload {
   uid: string;
   cid: string;
   role: Role;
+  tv: number;
   exp: number;
 }
 
 interface AuthedRequest extends Request {
   currentUser?: StoredEmployee;
   company?: DatabaseState;
+}
+
+function validateNewPassword(raw: unknown): string | null {
+  if (typeof raw !== 'string') {
+    return 'Password is required.';
+  }
+  const pwd = raw.trim();
+  if (pwd.length < 8 || pwd.length > 128) {
+    return 'Password must be between 8 and 128 characters.';
+  }
+  if (!/[A-Za-z]/.test(pwd) || !/[0-9]/.test(pwd)) {
+    return 'Password must include at least one letter and one number.';
+  }
+  return null;
+}
+
+function isValidLatLng(lat: unknown, lng: unknown): boolean {
+  return (
+    typeof lat === 'number' &&
+    Number.isFinite(lat) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    typeof lng === 'number' &&
+    Number.isFinite(lng) &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
+function resolveSafePortalUrl(req: Request): string {
+  const envUrl = process.env.APP_URL?.trim();
+  if (envUrl) {
+    try {
+      const parsed = new URL(envUrl);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  const forwardedHost = req.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const host = forwardedHost || req.get('host') || `localhost:${PORT}`;
+  const safeHost = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(host)
+    ? host
+    : `localhost:${PORT}`;
+  const proto = req.protocol === 'https' ? 'https' : 'http';
+  return `${proto}://${safeHost}`;
 }
 
 function parseGender(val: unknown): Gender | undefined {
@@ -100,11 +150,25 @@ function sanitizeAvatarUrl(
   if (val === 'emoji:MALE' || val === 'emoji:FEMALE' || val === 'emoji:OTHER') {
     return { ok: true, value: genderPlaceholderAvatar(gender) || val };
   }
-  if (val.startsWith('/src/assets/') || val.startsWith('/assets/')) {
-    return { ok: true, value: val.slice(0, 300) };
-  }
-  if (/^https?:\/\/\S+$/i.test(val) && val.length <= 500) {
+  if (
+    (val.startsWith('/src/assets/') || val.startsWith('/assets/')) &&
+    !val.includes('..') &&
+    val.length <= 300
+  ) {
     return { ok: true, value: val };
+  }
+  if (val.length <= 500) {
+    try {
+      const parsed = new URL(val);
+      const isLocalHttp =
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+      if (parsed.protocol === 'https:' || isLocalHttp) {
+        return { ok: true, value: parsed.toString() };
+      }
+    } catch {
+      // fall through
+    }
   }
   if (
     /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(val) &&
@@ -144,39 +208,58 @@ function verifyToken(token: string): TokenPayload | null {
     const parsed = JSON.parse(
       Buffer.from(encoded, 'base64url').toString('utf-8')
     ) as TokenPayload;
-    if (!parsed.uid || !parsed.exp || Date.now() > parsed.exp) return null;
+    if (!parsed.uid || !parsed.cid || !parsed.exp || Date.now() > parsed.exp) {
+      return null;
+    }
     return parsed;
   } catch {
     return null;
   }
 }
 
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
+function resolveAuthenticatedContext(req: AuthedRequest): {
+  user: StoredEmployee;
+  db: DatabaseState;
+} | null {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  if (!token) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
-  }
+  if (!token) return null;
   const payload = verifyToken(token);
-  if (!payload) {
-    res.status(401).json({ error: 'Invalid or expired session token.' });
-    return;
-  }
-  const db = findCompanyExact(payload.cid) || getDb();
+  if (!payload) return null;
+  const db = findCompanyExact(payload.cid);
+  if (!db) return null;
   const user = db.employees.find((e) => e.id === payload.uid && e.status === 'ACTIVE');
-  if (!user) {
-    res.status(401).json({ error: 'Account is inactive or not found.' });
+  if (!user) return null;
+  if (payload.role !== user.role) return null;
+  if ((payload.tv ?? 1) !== (user.tokenVersion ?? 1)) return null;
+  return { user, db };
+}
+
+function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
+  const ctx = resolveAuthenticatedContext(req);
+  if (!ctx) {
+    res.status(401).json({ error: 'Authentication required or session expired.' });
     return;
   }
-  req.currentUser = user;
-  req.company = db;
+  req.currentUser = ctx.user;
+  req.company = ctx.db;
+  next();
+}
+
+function hideNonAdminRoutes(req: AuthedRequest, res: Response, next: NextFunction): void {
+  const ctx = resolveAuthenticatedContext(req);
+  if (!ctx || ctx.user.role !== 'ADMIN') {
+    res.status(404).json({ error: 'Not found.' });
+    return;
+  }
+  req.currentUser = ctx.user;
+  req.company = ctx.db;
   next();
 }
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
   if (!req.currentUser || req.currentUser.role !== 'ADMIN') {
-    res.status(403).json({ error: 'Administrator privileges required.' });
+    res.status(404).json({ error: 'Not found.' });
     return;
   }
   next();
@@ -448,7 +531,194 @@ const AVATAR_POOL = [
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Block direct static/Vite access to internal database, vault keys, env, or backend files
+  app.use((req, res, next) => {
+    let rawPath = req.path || '/';
+    try {
+      rawPath = decodeURIComponent(rawPath);
+    } catch {
+      res.status(400).end();
+      return;
+    }
+    const cleanPath = rawPath.toLowerCase();
+    const isViteDevModule =
+      process.env.NODE_ENV !== 'production' &&
+      (cleanPath.startsWith('/node_modules/.vite/') ||
+        cleanPath.startsWith('/node_modules/vite/dist/client/')) &&
+      !cleanPath.includes('..') &&
+      !cleanPath.endsWith('.json');
+
+    if (isViteDevModule) {
+      next();
+      return;
+    }
+
+    const blockedPrefixes = [
+      '/data',
+      '/server',
+      '/.env',
+      '/.git',
+      '/.aistudio',
+      '/node_modules',
+    ];
+    const blockedExact = new Set([
+      '/server.ts',
+      '/package.json',
+      '/package-lock.json',
+      '/bun.lock',
+      '/tsconfig.json',
+      '/vite.config.ts',
+      '/metadata.json',
+      '/readme.md',
+    ]);
+    const hasDotSegment = cleanPath
+      .split('/')
+      .some((seg) => seg.startsWith('.') && seg !== '.well-known');
+
+    if (
+      hasDotSegment ||
+      blockedExact.has(cleanPath) ||
+      blockedPrefixes.some((p) => cleanPath === p || cleanPath.startsWith(`${p}/`))
+    ) {
+      res.status(404).end();
+      return;
+    }
+    next();
+  });
+
+  // Security headers (frame/cross-origin guards tuned so AI Studio preview iframe remains supported)
+  app.use(
+    helmet({
+      xFrameOptions: false,
+      crossOriginEmbedderPolicy: false,
+      crossOriginOpenerPolicy: false,
+      crossOriginResourcePolicy: false,
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc:
+            process.env.NODE_ENV === 'production'
+              ? ["'self'"]
+              : ["'self'", "'unsafe-inline'"],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+          imgSrc: ["'self'", 'data:', 'https:', 'http://localhost:*', 'http://127.0.0.1:*'],
+          connectSrc:
+            process.env.NODE_ENV === 'production'
+              ? ["'self'"]
+              : ["'self'", 'ws:', 'wss:'],
+          workerSrc: ["'self'", 'blob:'],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          frameAncestors: ["'self'", 'https:'],
+          upgradeInsecureRequests:
+            process.env.NODE_ENV === 'production' ? [] : null,
+        },
+      },
+    })
+  );
+
+  app.use((_req, res, next) => {
+    res.setHeader(
+      'Permissions-Policy',
+      'geolocation=(self), camera=(), microphone=(), payment=(), usb=()'
+    );
+    next();
+  });
+
+  // Strict origin check & non-wildcard CORS on API endpoints
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+
+    const origin = req.headers.origin;
+    if (!origin) {
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+      next();
+      return;
+    }
+
+    const allowedOrigins = new Set<string>([
+      `http://localhost:${PORT}`,
+      `http://127.0.0.1:${PORT}`,
+    ]);
+    if (process.env.APP_URL?.trim()) {
+      try {
+        allowedOrigins.add(new URL(process.env.APP_URL.trim()).origin);
+      } catch {
+        // ignore invalid APP_URL
+      }
+    }
+    const reqHost = req.get('x-forwarded-host')?.split(',')[0]?.trim() || req.get('host');
+    if (reqHost) {
+      allowedOrigins.add(`https://${reqHost}`);
+      allowedOrigins.add(`http://${reqHost}`);
+    }
+
+    if (!allowedOrigins.has(origin)) {
+      res.status(403).json({ error: 'Cross-origin request blocked.' });
+      return;
+    }
+
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  const apiLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 300,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many requests. Please slow down and try again.' },
+  });
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 15,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many sign-in attempts. Please try again in 15 minutes.' },
+  });
+  const registerLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Company registration rate limit reached. Please try again later.' },
+  });
+  const verifyLimiter = rateLimit({
+    windowMs: 10 * 60 * 1000,
+    limit: 30,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Verification limit reached. Please wait a few minutes.' },
+  });
+  const adminSecretLimiter = rateLimit({
+    windowMs: 10 * 60 * 1000,
+    limit: 30,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Rate limit exceeded for sensitive credential actions.' },
+  });
+
   app.use(express.json({ limit: '1mb' }));
+  app.use('/api', apiLimiter);
+  app.use('/api/admin', hideNonAdminRoutes);
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -477,7 +747,7 @@ async function startServer() {
   });
 
   // Register a brand-new company workspace on the shared MyHR platform
-  app.post('/api/companies/register', (req, res) => {
+  app.post('/api/companies/register', registerLimiter, (req, res) => {
     const {
       companyCode,
       companyName,
@@ -515,10 +785,15 @@ async function startServer() {
       });
       return;
     }
-    if (typeof adminPassword !== 'string' || adminPassword.trim().length < 6) {
+    if (!WORK_EMAIL_REGEX.test(adminEmail.trim())) {
       res.status(400).json({
-        error: 'Administrator password must be at least 6 characters.',
+        error: 'Please enter a valid administrator work email address.',
       });
+      return;
+    }
+    const pwdError = validateNewPassword(adminPassword);
+    if (pwdError) {
+      res.status(400).json({ error: pwdError });
       return;
     }
 
@@ -529,6 +804,10 @@ async function startServer() {
       return;
     }
 
+    const safeCoords = isValidLatLng(latitude, longitude)
+      ? { latitude, longitude }
+      : {};
+
     const workspace = createNewCompanyWorkspace({
       companyCode: companyCode.trim(),
       companyName: companyName.trim(),
@@ -536,9 +815,8 @@ async function startServer() {
       address: address?.trim() || 'Corporate Headquarters',
       adminName: adminName.trim(),
       adminEmail: adminEmail.trim(),
-      adminPassword: adminPassword.trim(),
-      latitude,
-      longitude,
+      adminPassword: adminPassword!.trim(),
+      ...safeCoords,
     });
 
     const adminUser = workspace.employees[0];
@@ -546,6 +824,7 @@ async function startServer() {
       uid: adminUser.id,
       cid: workspace.id,
       role: adminUser.role,
+      tv: adminUser.tokenVersion ?? 1,
       exp: Date.now() + TOKEN_TTL_MS,
     });
 
@@ -557,7 +836,7 @@ async function startServer() {
   });
 
   // One-time atomic first-run admin claim
-  app.post('/api/auth/claim-admin', (req, res) => {
+  app.post('/api/auth/claim-admin', authLimiter, (req, res) => {
     const db = getDb();
     const hasEnvAdminPasscode = Boolean(process.env.ADMIN_PASSCODE?.trim());
     const adminUser = db.employees.find((e) => e.employeeCode === 'ADMIN-001');
@@ -585,10 +864,9 @@ async function startServer() {
       applyToStarterRoster?: boolean;
     };
 
-    if (typeof password !== 'string' || password.trim().length < 6) {
-      res.status(400).json({
-        error: 'Please choose an administrator password of at least 6 characters.',
-      });
+    const pwdError = validateNewPassword(password);
+    if (pwdError) {
+      res.status(400).json({ error: pwdError });
       return;
     }
 
@@ -597,10 +875,11 @@ async function startServer() {
       return;
     }
 
-    const trimmedPwd = password.trim();
+    const trimmedPwd = password!.trim();
     const chosenHash = hashPassword(trimmedPwd);
     adminUser.passwordHash = chosenHash;
     adminUser.passwordVault = encryptPasswordVault(trimmedPwd);
+    adminUser.tokenVersion = (adminUser.tokenVersion ?? 1) + 1;
 
     if (applyToStarterRoster) {
       for (const emp of db.employees) {
@@ -617,18 +896,9 @@ async function startServer() {
     if (typeof headquartersName === 'string' && headquartersName.trim().length > 1) {
       db.settings.headquartersName = headquartersName.trim().slice(0, 80);
     }
-    if (
-      typeof latitude === 'number' &&
-      Number.isFinite(latitude) &&
-      latitude >= -90 &&
-      latitude <= 90 &&
-      typeof longitude === 'number' &&
-      Number.isFinite(longitude) &&
-      longitude >= -180 &&
-      longitude <= 180
-    ) {
-      db.settings.latitude = latitude;
-      db.settings.longitude = longitude;
+    if (isValidLatLng(latitude, longitude)) {
+      db.settings.latitude = Number(latitude);
+      db.settings.longitude = Number(longitude);
     }
 
     saveDb(db);
@@ -637,6 +907,7 @@ async function startServer() {
       uid: adminUser.id,
       cid: db.id,
       role: adminUser.role,
+      tv: adminUser.tokenVersion ?? 1,
       exp: Date.now() + TOKEN_TTL_MS,
     });
 
@@ -648,7 +919,7 @@ async function startServer() {
   });
 
   // ID + Password login (scoped by Company Code)
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', authLimiter, (req, res) => {
     const { companyCode, employeeCode, password } = req.body as {
       companyCode?: string;
       employeeCode?: string;
@@ -667,11 +938,11 @@ async function startServer() {
 
     const db = companyCode?.trim()
       ? findCompanyExact(companyCode.trim())
-      : getCompanyByIdOrCode();
+      : getDb();
 
     if (!db) {
-      res.status(404).json({
-        error: `Company workspace "${companyCode?.trim().toUpperCase()}" not found.`,
+      res.status(401).json({
+        error: 'Invalid company code, Employee ID, or password.',
       });
       return;
     }
@@ -682,7 +953,7 @@ async function startServer() {
     );
 
     if (!user || user.status !== 'ACTIVE') {
-      res.status(401).json({ error: 'Invalid Employee ID or password.' });
+      res.status(401).json({ error: 'Invalid company code, Employee ID, or password.' });
       return;
     }
 
@@ -702,13 +973,7 @@ async function startServer() {
 
     if (!valid) {
       res.status(401).json({
-        error:
-          user.passwordHash ||
-          (db.companyCode === 'MYHR' &&
-            user.employeeCode === 'ADMIN-001' &&
-            envAdminPass)
-            ? 'Invalid Employee ID or password.'
-            : 'Password not yet configured for this ID. Ask Admin to set a password.',
+        error: 'Invalid company code, Employee ID, or password.',
       });
       return;
     }
@@ -717,6 +982,7 @@ async function startServer() {
       uid: user.id,
       cid: db.id,
       role: user.role,
+      tv: user.tokenVersion ?? 1,
       exp: Date.now() + TOKEN_TTL_MS,
     });
 
@@ -725,6 +991,17 @@ async function startServer() {
       user: toPrivateEmployee(db, user, true),
       settings: db.settings,
     });
+  });
+
+  // Server-side sign-out revoking active session tokens for this user
+  app.post('/api/auth/logout', requireAuth, (req: AuthedRequest, res) => {
+    const db = req.company!;
+    const idx = db.employees.findIndex((e) => e.id === req.currentUser!.id);
+    if (idx !== -1) {
+      db.employees[idx].tokenVersion = (db.employees[idx].tokenVersion ?? 1) + 1;
+      saveDb(db);
+    }
+    res.json({ ok: true });
   });
 
   // Authenticated session info
@@ -768,8 +1045,10 @@ async function startServer() {
       avatarUrl?: unknown;
       emergencyContactName?: unknown;
       emergencyContactPhone?: unknown;
-      editedFields?: unknown;
     };
+
+    const lockedSet = new Set(existing.editedSharedFields || []);
+    const nextTracked = new Set(lockedSet);
 
     if (
       typeof body.personalEmail === 'string' &&
@@ -778,6 +1057,19 @@ async function startServer() {
     ) {
       res.status(400).json({ error: 'Please enter a valid personal email address.' });
       return;
+    }
+
+    let nextBranch = existing.officeBranch;
+    if (typeof body.officeBranch === 'string' && body.officeBranch.trim()) {
+      const candidateBranch = body.officeBranch.trim().slice(0, 100);
+      const validBranch = db.branches.some(
+        (b) => b.name.trim().toLowerCase() === candidateBranch.toLowerCase()
+      );
+      if (!validBranch) {
+        res.status(400).json({ error: 'Selected office branch does not exist.' });
+        return;
+      }
+      nextBranch = candidateBranch;
     }
 
     const nextGender =
@@ -800,27 +1092,53 @@ async function startServer() {
       nextAvatarUrl = genderPlaceholderAvatar(nextGender);
     }
 
-    const allowedKeys = new Set([
-      'personalEmail',
-      'officeBranch',
-      'address',
-      'bloodGroup',
-      'gender',
-      'nationality',
-      'avatarUrl',
-      'emergencyContactName',
-      'emergencyContactPhone',
-    ]);
-    const tracked = new Set(existing.editedSharedFields || []);
-    if (Array.isArray(body.editedFields)) {
-      for (const k of body.editedFields) {
-        if (typeof k === 'string' && allowedKeys.has(k)) {
-          tracked.add(k);
+    const nextPersonalEmail =
+      typeof body.personalEmail === 'string'
+        ? body.personalEmail.trim().slice(0, 120)
+        : existing.personalEmail;
+    const nextAddress =
+      typeof body.address === 'string'
+        ? body.address.trim().slice(0, 200)
+        : existing.address;
+    const nextBloodGroup =
+      typeof body.bloodGroup === 'string'
+        ? body.bloodGroup.trim().slice(0, 10)
+        : existing.bloodGroup;
+    const nextNationality =
+      typeof body.nationality === 'string'
+        ? body.nationality.trim().slice(0, 60)
+        : existing.nationality;
+    const nextEmergencyName =
+      typeof body.emergencyContactName === 'string'
+        ? body.emergencyContactName.trim().slice(0, 80)
+        : existing.emergencyContactName;
+    const nextEmergencyPhone =
+      typeof body.emergencyContactPhone === 'string'
+        ? body.emergencyContactPhone.trim().slice(0, 30)
+        : existing.emergencyContactPhone;
+
+    const fieldChanges: Array<[string, unknown, unknown]> = [
+      ['personalEmail', existing.personalEmail, nextPersonalEmail],
+      ['officeBranch', existing.officeBranch, nextBranch],
+      ['address', existing.address, nextAddress],
+      ['bloodGroup', existing.bloodGroup, nextBloodGroup],
+      ['gender', existing.gender, nextGender],
+      ['nationality', existing.nationality, nextNationality],
+      ['avatarUrl', existing.avatarUrl, nextAvatarUrl],
+      ['emergencyContactName', existing.emergencyContactName, nextEmergencyName],
+      ['emergencyContactPhone', existing.emergencyContactPhone, nextEmergencyPhone],
+    ];
+
+    for (const [key, prevVal, newVal] of fieldChanges) {
+      if ((prevVal ?? '') !== (newVal ?? '')) {
+        if (lockedSet.has(key)) {
+          res.status(403).json({
+            error:
+              'This profile field is locked after your first update. Contact an Administrator to edit it.',
+          });
+          return;
         }
-      }
-    } else {
-      for (const k of allowedKeys) {
-        tracked.add(k);
+        nextTracked.add(key);
       }
     }
 
@@ -834,35 +1152,14 @@ async function startServer() {
       salary: existing.salary,
       avatarUrl: nextAvatarUrl,
       ...(nextGender ? { gender: nextGender } : { gender: undefined }),
-      nationality:
-        typeof body.nationality === 'string'
-          ? body.nationality.trim().slice(0, 60)
-          : existing.nationality,
-      personalEmail:
-        typeof body.personalEmail === 'string'
-          ? body.personalEmail.trim().slice(0, 120)
-          : existing.personalEmail,
-      officeBranch:
-        typeof body.officeBranch === 'string' && body.officeBranch.trim()
-          ? body.officeBranch.trim().slice(0, 100)
-          : existing.officeBranch,
-      address:
-        typeof body.address === 'string'
-          ? body.address.trim().slice(0, 200)
-          : existing.address,
-      bloodGroup:
-        typeof body.bloodGroup === 'string'
-          ? body.bloodGroup.trim().slice(0, 10)
-          : existing.bloodGroup,
-      emergencyContactName:
-        typeof body.emergencyContactName === 'string'
-          ? body.emergencyContactName.trim().slice(0, 80)
-          : existing.emergencyContactName,
-      emergencyContactPhone:
-        typeof body.emergencyContactPhone === 'string'
-          ? body.emergencyContactPhone.trim().slice(0, 30)
-          : existing.emergencyContactPhone,
-      editedSharedFields: Array.from(tracked),
+      nationality: nextNationality,
+      personalEmail: nextPersonalEmail,
+      officeBranch: nextBranch,
+      address: nextAddress,
+      bloodGroup: nextBloodGroup,
+      emergencyContactName: nextEmergencyName,
+      emergencyContactPhone: nextEmergencyPhone,
+      editedSharedFields: Array.from(nextTracked),
     };
 
     db.employees[idx] = updated;
@@ -1008,11 +1305,11 @@ async function startServer() {
     });
   });
 
-  // Admin / Accountant / HR: Update Employee Tax Computation Profile & Payroll Variables
+  // ADMIN-ONLY: Update Employee Tax Computation Profile & Payroll Variables
   app.put(
     '/api/admin/employees/:id/tax-profile',
     requireAuth,
-    requireHrOrAdmin,
+    requireAdmin,
     (req: AuthedRequest, res) => {
       const db = req.company!;
       const idx = db.employees.findIndex((e) => e.id === req.params.id);
@@ -1132,22 +1429,17 @@ async function startServer() {
 
     let distanceMeters: number | null = null;
     if (!wfhAllowed) {
-      if (
-        typeof latitude !== 'number' ||
-        typeof longitude !== 'number' ||
-        !Number.isFinite(latitude) ||
-        !Number.isFinite(longitude)
-      ) {
+      if (!isValidLatLng(latitude, longitude)) {
         res.status(400).json({
           error:
-            'GPS location is required to verify you are inside the office premises.',
+            'Valid GPS coordinates are required to verify you are inside the office premises.',
         });
         return;
       }
 
       distanceMeters = haversineMeters(
-        latitude,
-        longitude,
+        Number(latitude),
+        Number(longitude),
         db.settings.latitude,
         db.settings.longitude
       );
@@ -1240,21 +1532,16 @@ async function startServer() {
     };
 
     if (!wfhAllowed) {
-      if (
-        typeof latitude !== 'number' ||
-        typeof longitude !== 'number' ||
-        !Number.isFinite(latitude) ||
-        !Number.isFinite(longitude)
-      ) {
+      if (!isValidLatLng(latitude, longitude)) {
         res.status(400).json({
           error:
-            'GPS location is required to verify you are inside the office premises for check-out.',
+            'Valid GPS coordinates are required to verify you are inside the office premises for check-out.',
         });
         return;
       }
       const dist = haversineMeters(
-        latitude,
-        longitude,
+        Number(latitude),
+        Number(longitude),
         db.settings.latitude,
         db.settings.longitude
       );
@@ -1339,8 +1626,8 @@ async function startServer() {
           `attachment; filename="MyHR_Attendance_${monthParam}.xlsx"`
         );
         res.send(buffer);
-      } catch (err) {
-        console.error('Excel export failed:', err);
+      } catch {
+        console.error('Excel export failed.');
         res.status(500).json({ error: 'Failed to generate Excel sheet.' });
       }
     }
@@ -1593,6 +1880,7 @@ async function startServer() {
   // ADMIN-ONLY: Verify Employee ID, PAN, Aadhaar, UAN, and Work Email before onboarding
   app.post(
     '/api/admin/employees/verify-fields',
+    verifyLimiter,
     requireAuth,
     requireAdmin,
     async (req: AuthedRequest, res) => {
@@ -1727,14 +2015,17 @@ async function startServer() {
       !body.fullName ||
       !body.email ||
       !body.department ||
-      !body.designation ||
-      !body.password ||
-      body.password.trim().length < 6
+      !body.designation
     ) {
       res.status(400).json({
         error:
-          'Employee ID, full name, work email, department, designation, and a password (min 6 chars) are required.',
+          'Employee ID, full name, work email, department, and designation are required.',
       });
+      return;
+    }
+    const pwdError = validateNewPassword(body.password);
+    if (pwdError) {
+      res.status(400).json({ error: pwdError });
       return;
     }
 
@@ -1848,11 +2139,12 @@ async function startServer() {
       ? body.salary.accountLast4.trim().slice(0, 4)
       : '';
 
+    const cleanInitialPassword = String(body.password || '').trim();
     const newEmployee: StoredEmployee = {
       id: `emp_${Date.now()}`,
       employeeCode: code,
-      passwordHash: hashPassword(body.password.trim()),
-      passwordVault: encryptPasswordVault(body.password.trim()),
+      passwordHash: hashPassword(cleanInitialPassword),
+      passwordVault: encryptPasswordVault(cleanInitialPassword),
       fullName: body.fullName.trim().slice(0, 80),
       email: cleanEmail.slice(0, 120),
       personalEmail:
@@ -1959,8 +2251,7 @@ async function startServer() {
       editedSharedFields: [],
     };
 
-    const portalUrl =
-      process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`;
+    const portalUrl = resolveSafePortalUrl(req);
     const registrationConfirmation =
       await dispatchPortalRegistrationConfirmation({
         employeeId: newEmployee.id,
@@ -2137,8 +2428,37 @@ async function startServer() {
         ? body.salary.accountLast4.trim().slice(0, 4)
         : existing.salary.accountLast4;
 
+      const nextRole =
+        existing.employeeCode === 'ADMIN-001'
+          ? 'ADMIN'
+          : body.role === 'ADMIN' || body.role === 'HR' || body.role === 'EMPLOYEE'
+          ? body.role
+          : existing.role;
+      const nextStatus =
+        existing.employeeCode === 'ADMIN-001'
+          ? 'ACTIVE'
+          : body.status === 'ACTIVE' || body.status === 'INACTIVE'
+          ? body.status
+          : existing.status;
+      const shouldRevokeTokens =
+        nextRole !== existing.role || nextStatus !== existing.status;
+
+      const nonNegSal = (val: unknown, fallback: number) => {
+        if (val === undefined) return fallback;
+        const n = Number(val);
+        return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : fallback;
+      };
+
+      const validTime = (val: unknown, fallback: string) =>
+        typeof val === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(val.trim())
+          ? val.trim()
+          : fallback;
+
       const updated: StoredEmployee = {
         ...existing,
+        ...(shouldRevokeTokens
+          ? { tokenVersion: (existing.tokenVersion ?? 1) + 1 }
+          : {}),
         fullName:
           typeof body.fullName === 'string' && body.fullName.trim()
             ? body.fullName.trim().slice(0, 80)
@@ -2197,12 +2517,7 @@ async function startServer() {
           typeof body.designation === 'string' && body.designation.trim()
             ? body.designation.trim().slice(0, 80)
             : existing.designation,
-        role:
-          existing.employeeCode === 'ADMIN-001'
-            ? 'ADMIN'
-            : body.role === 'ADMIN' || body.role === 'HR' || body.role === 'EMPLOYEE'
-            ? body.role
-            : existing.role,
+        role: nextRole,
         reportingManagerId:
           body.reportingManagerId !== undefined
             ? body.reportingManagerId
@@ -2226,52 +2541,44 @@ async function startServer() {
           typeof body.isWfhExempt === 'boolean'
             ? body.isWfhExempt
             : existing.isWfhExempt,
-        shiftStartTime:
-          typeof body.shiftStartTime === 'string'
-            ? body.shiftStartTime
-            : existing.shiftStartTime,
-        shiftEndTime:
-          typeof body.shiftEndTime === 'string'
-            ? body.shiftEndTime
-            : existing.shiftEndTime,
-        status:
-          existing.employeeCode === 'ADMIN-001'
-            ? 'ACTIVE'
-            : body.status === 'ACTIVE' || body.status === 'INACTIVE'
-            ? body.status
-            : existing.status,
+        shiftStartTime: validTime(body.shiftStartTime, existing.shiftStartTime),
+        shiftEndTime: validTime(body.shiftEndTime, existing.shiftEndTime),
+        status: nextStatus,
         salary: body.salary
           ? {
               ...existing.salary,
-              basic: Number(body.salary.basic ?? existing.salary.basic),
-              hra: Number(body.salary.hra ?? existing.salary.hra),
-              medicalAllowance: Number(
-                body.salary.medicalAllowance ?? existing.salary.medicalAllowance ?? 0
+              basic: nonNegSal(body.salary.basic, existing.salary.basic),
+              hra: nonNegSal(body.salary.hra, existing.salary.hra),
+              medicalAllowance: nonNegSal(
+                body.salary.medicalAllowance,
+                existing.salary.medicalAllowance ?? 0
               ),
-              conveyance: Number(body.salary.conveyance ?? existing.salary.conveyance),
-              specialAllowance: Number(
-                body.salary.specialAllowance ?? existing.salary.specialAllowance
+              conveyance: nonNegSal(body.salary.conveyance, existing.salary.conveyance),
+              specialAllowance: nonNegSal(
+                body.salary.specialAllowance,
+                existing.salary.specialAllowance
               ),
-              overtimeAllowance: Number(
-                body.salary.overtimeAllowance ?? existing.salary.overtimeAllowance ?? 0
+              overtimeAllowance: nonNegSal(
+                body.salary.overtimeAllowance,
+                existing.salary.overtimeAllowance ?? 0
               ),
-              internetAllowance: Number(
-                body.salary.internetAllowance ?? existing.salary.internetAllowance ?? 0
+              internetAllowance: nonNegSal(
+                body.salary.internetAllowance,
+                existing.salary.internetAllowance ?? 0
               ),
-              pfDeduction: Number(
-                body.salary.pfDeduction ?? existing.salary.pfDeduction
+              pfDeduction: nonNegSal(body.salary.pfDeduction, existing.salary.pfDeduction),
+              professionalTax: nonNegSal(
+                body.salary.professionalTax,
+                existing.salary.professionalTax
               ),
-              professionalTax: Number(
-                body.salary.professionalTax ?? existing.salary.professionalTax
+              tds: nonNegSal(body.salary.tds, existing.salary.tds),
+              medicalInsuranceDeduction: nonNegSal(
+                body.salary.medicalInsuranceDeduction,
+                existing.salary.medicalInsuranceDeduction ?? 0
               ),
-              tds: Number(body.salary.tds ?? existing.salary.tds),
-              medicalInsuranceDeduction: Number(
-                body.salary.medicalInsuranceDeduction ??
-                  existing.salary.medicalInsuranceDeduction ??
-                  0
-              ),
-              otherDeduction: Number(
-                body.salary.otherDeduction ?? existing.salary.otherDeduction ?? 0
+              otherDeduction: nonNegSal(
+                body.salary.otherDeduction,
+                existing.salary.otherDeduction ?? 0
               ),
               otherDeductionNote:
                 typeof body.salary.otherDeductionNote === 'string'
@@ -2348,6 +2655,7 @@ async function startServer() {
   // ADMIN-ONLY: Reveal an employee's stored password (decrypted from Admin vault)
   app.get(
     '/api/admin/employees/:id/password',
+    adminSecretLimiter,
     requireAuth,
     requireAdmin,
     (req: AuthedRequest, res) => {
@@ -2357,15 +2665,7 @@ async function startServer() {
         res.status(404).json({ error: 'Employee not found.' });
         return;
       }
-      let revealed = decryptPasswordVault(emp.passwordVault);
-      if (
-        !revealed &&
-        db.companyCode === 'MYHR' &&
-        emp.employeeCode === 'ADMIN-001' &&
-        process.env.ADMIN_PASSCODE?.trim()
-      ) {
-        revealed = process.env.ADMIN_PASSCODE.trim();
-      }
+      const revealed = decryptPasswordVault(emp.passwordVault);
       res.json({
         employeeCode: emp.employeeCode,
         password: revealed,
@@ -2373,9 +2673,10 @@ async function startServer() {
     }
   );
 
-  // ADMIN-ONLY: Reset / update an employee's password
+  // ADMIN-ONLY: Reset / update an employee's password (revokes prior sessions)
   app.put(
     '/api/admin/employees/:id/password',
+    adminSecretLimiter,
     requireAuth,
     requireAdmin,
     (req: AuthedRequest, res) => {
@@ -2386,16 +2687,16 @@ async function startServer() {
         return;
       }
       const { newPassword } = req.body as { newPassword?: string };
-      if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
-        res.status(400).json({
-          error: 'New password must be at least 6 characters.',
-        });
+      const pwdError = validateNewPassword(newPassword);
+      if (pwdError) {
+        res.status(400).json({ error: pwdError });
         return;
       }
 
-      const trimmed = newPassword.trim();
+      const trimmed = newPassword!.trim();
       db.employees[idx].passwordHash = hashPassword(trimmed);
       db.employees[idx].passwordVault = encryptPasswordVault(trimmed);
+      db.employees[idx].tokenVersion = (db.employees[idx].tokenVersion ?? 1) + 1;
       saveDb(db);
       res.json({
         message: `Password updated for ${db.employees[idx].fullName} (${db.employees[idx].employeeCode}).`,
@@ -2476,8 +2777,11 @@ async function startServer() {
         let validHttpUrl = false;
         try {
           const parsed = new URL(trimmedLogo);
+          const isLocalHttp =
+            parsed.protocol === 'http:' &&
+            (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
           validHttpUrl =
-            (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+            (parsed.protocol === 'https:' || isLocalHttp) &&
             trimmedLogo.length <= 500;
         } catch {
           validHttpUrl = false;
@@ -2485,7 +2789,7 @@ async function startServer() {
         if (!validHttpUrl) {
           res.status(400).json({
             error:
-              'Company logo must be a valid image upload (PNG, JPG, WEBP, GIF) or http/https image URL.',
+              'Company logo must be a valid image upload (PNG, JPG, WEBP, GIF) or https:// image URL.',
           });
           return;
         }
@@ -2508,10 +2812,33 @@ async function startServer() {
       db.settings.foundedYear = body.foundedYear.trim().slice(0, 10);
     }
     if (typeof body.website === 'string') {
-      db.settings.website = body.website.trim().slice(0, 160);
+      const trimmedSite = body.website.trim().slice(0, 160);
+      if (!trimmedSite) {
+        db.settings.website = '';
+      } else {
+        const candidateSite = /^https?:\/\//i.test(trimmedSite)
+          ? trimmedSite
+          : `https://${trimmedSite}`;
+        try {
+          const parsedSite = new URL(candidateSite);
+          if (parsedSite.protocol !== 'https:' && parsedSite.protocol !== 'http:') {
+            res.status(400).json({ error: 'Company website must be a valid http/https URL.' });
+            return;
+          }
+          db.settings.website = parsedSite.toString().slice(0, 160);
+        } catch {
+          res.status(400).json({ error: 'Company website must be a valid URL.' });
+          return;
+        }
+      }
     }
     if (typeof body.supportEmail === 'string') {
-      db.settings.supportEmail = body.supportEmail.trim().slice(0, 120);
+      const trimmedSupport = body.supportEmail.trim().slice(0, 120);
+      if (trimmedSupport && !WORK_EMAIL_REGEX.test(trimmedSupport)) {
+        res.status(400).json({ error: 'Please enter a valid HR/Support email address.' });
+        return;
+      }
+      db.settings.supportEmail = trimmedSupport;
     }
     if (typeof body.contactPhone === 'string') {
       db.settings.contactPhone = body.contactPhone.trim().slice(0, 40);
@@ -2582,11 +2909,11 @@ async function startServer() {
     res.json({ settings: db.settings });
   });
 
-  // ADMIN/HR: Create announcement, department, holiday
+  // ADMIN-ONLY: Create announcement
   app.post(
     '/api/admin/announcements',
     requireAuth,
-    requireHrOrAdmin,
+    requireAdmin,
     (req: AuthedRequest, res) => {
       const db = req.company!;
       const { title, body, category } = req.body as {
@@ -2749,7 +3076,7 @@ async function startServer() {
   app.post(
     '/api/admin/holidays',
     requireAuth,
-    requireHrOrAdmin,
+    requireAdmin,
     (req: AuthedRequest, res) => {
       const db = req.company!;
       const { date, name, type } = req.body as {
@@ -3052,8 +3379,8 @@ async function startServer() {
         res.status(404).json({ error: 'Selected job requisition not found.' });
         return;
       }
-      if (!fullName?.trim() || !email?.trim()) {
-        res.status(400).json({ error: 'Candidate name and email are required.' });
+      if (!fullName?.trim() || !email?.trim() || !WORK_EMAIL_REGEX.test(email.trim())) {
+        res.status(400).json({ error: 'Candidate name and a valid email address are required.' });
         return;
       }
       const candidate = {
@@ -3593,9 +3920,9 @@ async function startServer() {
     }
   );
 
-  app.use('/api', (req, res) => {
+  app.use('/api', (_req, res) => {
     res.status(404).json({
-      error: `API route not found (${req.method} ${req.originalUrl}). Restart the backend server with "npm run dev".`,
+      error: 'API route not found.',
     });
   });
 

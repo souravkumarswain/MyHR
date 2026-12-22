@@ -558,6 +558,15 @@ const getTodayIsoLocal = () => {
       setAddModalError('Please enter a valid Date of Joining (DOJ).');
       return;
     }
+    const cleanPwd = newEmp.password.trim();
+    if (cleanPwd.length < 8 || cleanPwd.length > 128) {
+      setAddModalError('Initial password must be 8–128 characters.');
+      return;
+    }
+    if (!/[A-Za-z]/.test(cleanPwd) || !/[0-9]/.test(cleanPwd)) {
+      setAddModalError('Initial password must include at least one letter and one number.');
+      return;
+    }
 
     const verified = await runServerVerification();
     if (!verified) return;
@@ -790,6 +799,18 @@ const getTodayIsoLocal = () => {
     if (!pwdTarget) return;
     setFeedback(null);
     const savedPwd = newPwd.trim();
+    if (
+      savedPwd.length < 8 ||
+      savedPwd.length > 128 ||
+      !/[A-Za-z]/.test(savedPwd) ||
+      !/[0-9]/.test(savedPwd)
+    ) {
+      setFeedback({
+        type: 'err',
+        text: 'New password must be 8–128 characters and include at least one letter and one number.',
+      });
+      return;
+    }
     const targetId = pwdTarget.id;
     try {
       const res = await apiFetch<{ message: string }>(
@@ -2570,8 +2591,8 @@ const getTodayIsoLocal = () => {
                         <input
                           type={showNewEmpPwd ? 'text' : 'password'}
                           required
-                          minLength={6}
-                          placeholder="Min 6 characters"
+                          minLength={8}
+                          placeholder="Min 8 chars (letters & numbers)"
                           value={newEmp.password}
                           onChange={(e) =>
                             setNewEmp({ ...newEmp, password: e.target.value })
@@ -4715,8 +4736,8 @@ const getTodayIsoLocal = () => {
               <input
                 type={showResetPwd ? 'text' : 'password'}
                 required
-                minLength={6}
-                placeholder="New password (min 6 characters)"
+                minLength={8}
+                placeholder="Min 8 chars (letters & numbers)"
                 value={newPwd}
                 onChange={(e) => setNewPwd(e.target.value)}
                 className="w-full px-3 py-2 pr-9 text-sm border border-slate-300 rounded-lg"

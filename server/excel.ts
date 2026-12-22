@@ -1,5 +1,13 @@
 import type { DatabaseState } from './db.ts';
 
+function sanitizeExcelCell(val: string | undefined | null): string {
+  const str = (val ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
 export async function generateMonthlyAttendanceWorkbook(
   db: DatabaseState,
   year: number,
@@ -25,7 +33,9 @@ export async function generateMonthlyAttendanceWorkbook(
   // Title Row
   sheet.mergeCells(1, 1, 1, 4 + daysInMonth + 5);
   const titleCell = sheet.getCell(1, 1);
-  titleCell.value = `${db.settings.companyName} — Monthly Attendance Register (${monthLabel})`;
+  titleCell.value = sanitizeExcelCell(
+    `${db.settings.companyName} — Monthly Attendance Register (${monthLabel})`
+  );
   titleCell.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF0F172A' } };
   titleCell.alignment = { vertical: 'middle', horizontal: 'left' };
   sheet.getRow(1).height = 28;
@@ -85,10 +95,10 @@ export async function generateMonthlyAttendanceWorkbook(
     const row = sheet.getRow(rowNum);
     row.height = 22;
 
-    row.getCell(1).value = emp.employeeCode;
-    row.getCell(2).value = emp.fullName;
-    row.getCell(3).value = emp.department;
-    row.getCell(4).value = emp.designation;
+    row.getCell(1).value = sanitizeExcelCell(emp.employeeCode);
+    row.getCell(2).value = sanitizeExcelCell(emp.fullName);
+    row.getCell(3).value = sanitizeExcelCell(emp.department);
+    row.getCell(4).value = sanitizeExcelCell(emp.designation);
 
     for (let c = 1; c <= 4; c++) {
       row.getCell(c).font = { size: 10, bold: c <= 2, color: { argb: 'FF0F172A' } };

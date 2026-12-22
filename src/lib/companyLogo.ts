@@ -9,8 +9,11 @@ export function getSafeCompanyLogoSrc(raw?: string): string | null {
   }
   try {
     const parsed = new URL(val);
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
     if (
-      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      (parsed.protocol === 'https:' || isLocalHttp) &&
       val.length <= 500
     ) {
       return parsed.toString();

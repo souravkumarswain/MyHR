@@ -90,11 +90,23 @@ export const PortalLogin: React.FC<PortalLoginProps> = ({
     );
   };
 
+  const getPasswordValidationError = (pwd: string): string | null => {
+    const trimmed = pwd.trim();
+    if (trimmed.length < 8 || trimmed.length > 128) {
+      return 'Password must be 8–128 characters.';
+    }
+    if (!/[A-Za-z]/.test(trimmed) || !/[0-9]/.test(trimmed)) {
+      return 'Password must include at least one letter and one number.';
+    }
+    return null;
+  };
+
   const handleClaimAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (setupPassword.trim().length < 6) {
-      setError('Password must be at least 6 characters.');
+    const pwdErr = getPasswordValidationError(setupPassword);
+    if (pwdErr) {
+      setError(pwdErr);
       return;
     }
     if (setupPassword !== setupConfirm) {
@@ -128,6 +140,11 @@ export const PortalLogin: React.FC<PortalLoginProps> = ({
   const handleRegisterCompany = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const pwdErr = getPasswordValidationError(regPassword);
+    if (pwdErr) {
+      setError(pwdErr);
+      return;
+    }
     setLoading(true);
     try {
       const res = await apiFetch<{
@@ -413,8 +430,8 @@ export const PortalLogin: React.FC<PortalLoginProps> = ({
                     type="password"
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
-                    placeholder="Min 6 characters"
-                    minLength={6}
+                    placeholder="Min 8 chars (letters & numbers)"
+                    minLength={8}
                     required
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
@@ -507,7 +524,8 @@ export const PortalLogin: React.FC<PortalLoginProps> = ({
                       type="password"
                       value={setupPassword}
                       onChange={(e) => setSetupPassword(e.target.value)}
-                      placeholder="Min 6 chars"
+                      placeholder="Min 8 chars (letters & numbers)"
+                      minLength={8}
                       required
                       className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />

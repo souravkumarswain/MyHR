@@ -42,6 +42,22 @@ export default defineConfig(() => {
         process.env.DISABLE_HMR === 'true'
           ? null
           : { ignored: ['**/data/**'] },
+      fs: {
+        strict: true,
+        deny: [
+          '.env',
+          '.env.*',
+          'data',
+          'data/**',
+          'server',
+          'server/**',
+          'server.ts',
+          '*.json',
+          '*.lock',
+          '.aistudio',
+          '.git',
+        ],
+      },
     },
   };
 });

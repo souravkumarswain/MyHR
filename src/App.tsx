@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   Bell,
   Briefcase,
@@ -39,7 +39,9 @@ import { DashboardHome, type NavSection } from './components/DashboardHome';
 import { AttendanceAndRequests } from './components/AttendanceAndRequests';
 import { DirectoryAndStructure } from './components/DirectoryAndStructure';
 import { MyProfileAndPayroll } from './components/MyProfileAndPayroll';
-import { AdminConsole } from './components/AdminConsole';
+const AdminConsole = lazy(() =>
+  import('./components/AdminConsole').then((m) => ({ default: m.AdminConsole }))
+);
 import { CompanyDetailsView } from './components/CompanyDetailsView';
 import { BrandLogo } from './components/BrandLogo';
 import { EmployeeAvatar } from './components/EmployeeAvatar';
@@ -208,6 +210,13 @@ export default function App() {
   };
 
   const handleSignOut = () => {
+    const activeToken = token;
+    if (activeToken) {
+      void fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${activeToken}` },
+      }).catch(() => {});
+    }
     setToken(null);
     setUser(null);
     setDashboard(null);
@@ -797,19 +806,27 @@ export default function App() {
           )}
 
           {activeNav === 'admin' && user.role === 'ADMIN' && (
-            <AdminConsole
-              token={token}
-              currentUserId={user.id}
-              employees={employees}
-              departments={departments}
-              levelLeavePolicies={levelLeavePolicies}
-              branches={branches}
-              holidays={holidays}
-              announcements={announcements}
-              settings={settings}
-              initialFocusSection={subTabHint}
-              onRefresh={() => loadWorkspace(token)}
-            />
+            <Suspense
+              fallback={
+                <div className="py-12 text-center text-xs text-slate-500">
+                  Loading Admin Console...
+                </div>
+              }
+            >
+              <AdminConsole
+                token={token}
+                currentUserId={user.id}
+                employees={employees}
+                departments={departments}
+                levelLeavePolicies={levelLeavePolicies}
+                branches={branches}
+                holidays={holidays}
+                announcements={announcements}
+                settings={settings}
+                initialFocusSection={subTabHint}
+                onRefresh={() => loadWorkspace(token)}
+              />
+            </Suspense>
           )}
         </main>
       </div>

@@ -68,6 +68,14 @@ function getSafeWebsiteHref(raw?: string): string | null {
   }
 }
 
+function getSafeSupportEmail(raw?: string): string | null {
+  const val = (raw || '').trim();
+  if (!val || val.length > 254) return null;
+  return /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(val)
+    ? val
+    : null;
+}
+
 export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
   token,
   user,
@@ -90,6 +98,7 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
   } | null>(null);
 
   const safeWebsiteHref = getSafeWebsiteHref(settings.website);
+  const safeSupportEmail = getSafeSupportEmail(settings.supportEmail);
   const safeLogoSrc = getSafeCompanyLogoSrc(settings.logoUrl);
   const workingDays = Array.isArray(settings.workingDays) && settings.workingDays.length > 0
     ? settings.workingDays
@@ -151,14 +160,14 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
     if (!trimmed) {
       setLogoFeedback({
         type: 'err',
-        text: 'Please upload a logo image or enter a valid http/https image URL.',
+        text: 'Please upload a logo image or enter a valid https:// image URL.',
       });
       return;
     }
     if (!getSafeCompanyLogoSrc(trimmed)) {
       setLogoFeedback({
         type: 'err',
-        text: 'Please enter a valid http:// or https:// image URL.',
+        text: 'Please enter a valid https:// image URL.',
       });
       return;
     }
@@ -449,13 +458,17 @@ export const CompanyDetailsView: React.FC<CompanyDetailsViewProps> = ({
                   HR / Support Email
                 </dt>
                 <dd>
-                  {settings.supportEmail ? (
+                  {safeSupportEmail ? (
                     <a
-                      href={`mailto:${settings.supportEmail}`}
+                      href={`mailto:${safeSupportEmail}`}
                       className="font-mono font-medium text-teal-700 hover:text-teal-800 break-all"
                     >
-                      {settings.supportEmail}
+                      {safeSupportEmail}
                     </a>
+                  ) : settings.supportEmail ? (
+                    <span className="font-mono text-slate-700 break-all">
+                      {settings.supportEmail}
+                    </span>
                   ) : (
                     <span className="text-slate-400">Not specified</span>
                   )}
