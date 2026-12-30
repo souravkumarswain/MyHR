@@ -1662,6 +1662,76 @@ async function dispatchPortalRegistrationConfirmation(params) {
     sentAt
   };
 }
+function isSmtpConfigured() {
+  return Boolean(
+    process.env.SMTP_HOST?.trim() && process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim()
+  );
+}
+async function dispatchAdminPasswordResetCode(params) {
+  const smtpHost = process.env.SMTP_HOST?.trim();
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const smtpPass = process.env.SMTP_PASS?.trim();
+  const smtpPort = Number(process.env.SMTP_PORT || 587);
+  const smtpFrom = process.env.SMTP_FROM?.trim() || smtpUser || `no-reply@${params.companyCode.toLowerCase()}.myhr.local`;
+  if (!smtpHost || !smtpUser || !smtpPass) {
+    return false;
+  }
+  try {
+    const transporter = nodemailer.createTransport({
+      host: smtpHost,
+      port: Number.isFinite(smtpPort) ? smtpPort : 587,
+      secure: smtpPort === 465,
+      auth: {
+        user: smtpUser,
+        pass: smtpPass
+      }
+    });
+    const safePortalUrl = getSafePortalUrl(params.portalUrl);
+    const htmlCompanyName = escapeHtml(params.companyName);
+    const htmlCompanyCode = escapeHtml(params.companyCode);
+    const htmlFullName = escapeHtml(params.fullName);
+    const htmlEmployeeCode = escapeHtml(params.employeeCode);
+    const htmlResetCode = escapeHtml(params.resetCode);
+    const htmlPortalUrl = escapeHtml(safePortalUrl);
+    await transporter.sendMail({
+      from: smtpFrom,
+      to: params.recipientEmail,
+      subject: `MyHR Admin Password Reset Code (${params.companyCode})`,
+      text: [
+        `Hello ${params.fullName},`,
+        "",
+        `A password reset was requested for the Administrator account (${params.employeeCode}) of ${params.companyName} (${params.companyCode}).`,
+        "",
+        `Your 6-digit verification code is: ${params.resetCode}`,
+        "",
+        "This code expires in 10 minutes. If you did not request this reset, you can safely ignore this email.",
+        `Portal URL: ${safePortalUrl}`
+      ].join("\n"),
+      html: `
+        <div style="font-family:Segoe UI,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+          <h2 style="margin:0 0 8px;color:#0f172a;">Admin Password Reset</h2>
+          <p style="margin:0 0 16px;color:#475569;font-size:14px;">
+            Hello ${htmlFullName}, a password reset was requested for Administrator ID
+            <strong>${htmlEmployeeCode}</strong> in <strong>${htmlCompanyName}</strong> (${htmlCompanyCode}).
+          </p>
+          <div style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;padding:16px;text-align:center;margin:16px 0;">
+            <span style="font-family:monospace;font-size:28px;font-weight:700;letter-spacing:6px;color:#0f766e;">${htmlResetCode}</span>
+          </div>
+          <p style="margin:0 0 12px;color:#475569;font-size:12px;">
+            This verification code expires in <strong>10 minutes</strong>. If you did not request this reset, you can ignore this email.
+          </p>
+          <p style="margin:0;color:#64748b;font-size:12px;">
+            Portal: <a href="${htmlPortalUrl}" style="color:#0d9488;">${htmlPortalUrl}</a>
+          </p>
+        </div>
+      `
+    });
+    return true;
+  } catch {
+    console.error("SMTP admin password reset delivery failed.");
+    return false;
+  }
+}
 
 // src/lib/payrollTaxEngine.ts
 var round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -2802,7 +2872,6 @@ function createApiApp() {
       "/bun.lock",
       "/tsconfig.json",
       "/vite.config.ts",
-      "/vercel.json",
       "/metadata.json",
       "/readme.md"
     ]);
@@ -2867,16 +2936,6 @@ function createApiApp() {
       } catch {
       }
     }
-    for (const vercelHost of [
-      process.env.VERCEL_URL,
-      process.env.VERCEL_BRANCH_URL,
-      process.env.VERCEL_PROJECT_PRODUCTION_URL
-    ]) {
-      const cleanHost = vercelHost?.trim();
-      if (cleanHost) {
-        allowedOrigins.add(`https://${cleanHost}`);
-      }
-    }
     const reqHost = req.get("x-forwarded-host")?.split(",")[0]?.trim() || req.get("host");
     if (reqHost) {
       allowedOrigins.add(`https://${reqHost}`);
@@ -2931,6 +2990,23 @@ function createApiApp() {
     legacyHeaders: false,
     message: { error: "Rate limit exceeded for sensitive credential actions." }
   });
+  const adminForgotLimiter = rateLimit({
+    windowMs: 15 * 60 * 1e3,
+    limit: 10,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    message: {
+      error: "Too many password reset requests. Please try again in 15 minutes."
+    }
+  });
+  const adminResetStore = /* @__PURE__ */ new Map();
+  const sha256Hex = (value) => crypto3.createHash("sha256").update(value, "utf-8").digest("hex");
+  const timingSafeHexEqual = (a, b) => {
+    const bufA = Buffer.from(a, "hex");
+    const bufB = Buffer.from(b, "hex");
+    return bufA.length === bufB.length && crypto3.timingSafeEqual(bufA, bufB);
+  };
+  const hashAdminResetCode = (companyId, userId, code) => crypto3.createHmac("sha256", getSessionSecret()).update(`${companyId}:${userId}:${code}`).digest("hex");
   app2.use(express.json({ limit: "1mb" }));
   app2.use("/api", apiLimiter);
   app2.use("/api/admin", hideNonAdminRoutes);
@@ -2946,6 +3022,7 @@ function createApiApp() {
     res.json({
       needsAdminSetup,
       hasEnvAdminPasscode,
+      smtpConfigured: isSmtpConfigured(),
       companyName: db.settings.companyName,
       headquartersName: db.settings.headquartersName,
       companies: store.companies.map((c) => ({
@@ -3016,10 +3093,17 @@ function createApiApp() {
       tv: adminUser.tokenVersion ?? 1,
       exp: Date.now() + TOKEN_TTL_MS
     });
+    const store = getStore();
     res.status(201).json({
       token,
       user: toPrivateEmployee(workspace, adminUser, true),
-      settings: workspace.settings
+      settings: workspace.settings,
+      companies: store.companies.map((c) => ({
+        id: c.id,
+        companyCode: c.companyCode,
+        companyName: c.settings.companyName,
+        headquartersName: c.settings.headquartersName
+      }))
     });
   });
   app2.post("/api/auth/claim-admin", authLimiter, (req, res) => {
@@ -3115,6 +3199,12 @@ function createApiApp() {
       valid = a.length === b.length && crypto3.timingSafeEqual(a, b);
     } else if (user.passwordHash) {
       valid = verifyPassword(password, user.passwordHash);
+      if (!valid) {
+        const trimmedPassword = password.trim();
+        if (trimmedPassword && trimmedPassword !== password) {
+          valid = verifyPassword(trimmedPassword, user.passwordHash);
+        }
+      }
     }
     if (!valid) {
       res.status(401).json({
@@ -3135,6 +3225,157 @@ function createApiApp() {
       settings: db.settings
     });
   });
+  app2.post(
+    "/api/auth/admin-forgot-password/request",
+    adminForgotLimiter,
+    async (req, res) => {
+      if (!isSmtpConfigured()) {
+        res.status(503).json({
+          error: "Email delivery (SMTP) is not configured on this server yet. Please configure SMTP_HOST, SMTP_USER, and SMTP_PASS to send Admin password reset codes."
+        });
+        return;
+      }
+      const { companyCode, employeeCode, adminEmail } = req.body;
+      if (typeof companyCode !== "string" || typeof employeeCode !== "string" || typeof adminEmail !== "string" || !companyCode.trim() || !employeeCode.trim() || !WORK_EMAIL_REGEX.test(adminEmail.trim())) {
+        res.status(400).json({
+          error: "Company code, Administrator ID, and a valid registered Admin email are required."
+        });
+        return;
+      }
+      const genericResponse = {
+        ok: true,
+        message: "If the details match an active Administrator account, a 6-digit verification code has been sent to the registered Admin email."
+      };
+      const db = findCompanyExact(companyCode.trim());
+      if (!db) {
+        res.json(genericResponse);
+        return;
+      }
+      const normalizedCode = employeeCode.trim().toUpperCase();
+      const user = db.employees.find(
+        (e) => e.employeeCode.toUpperCase() === normalizedCode && e.status === "ACTIVE" && e.role === "ADMIN"
+      );
+      if (!user) {
+        res.json(genericResponse);
+        return;
+      }
+      const isEnvManagedAdmin = db.companyCode === "MYHR" && user.employeeCode === "ADMIN-001" && Boolean(process.env.ADMIN_PASSCODE?.trim());
+      if (isEnvManagedAdmin) {
+        res.json(genericResponse);
+        return;
+      }
+      const emailMatches = timingSafeHexEqual(
+        sha256Hex(user.email.trim().toLowerCase()),
+        sha256Hex(adminEmail.trim().toLowerCase())
+      );
+      if (!emailMatches) {
+        res.json(genericResponse);
+        return;
+      }
+      const resetCode = crypto3.randomInt(1e5, 1e6).toString();
+      const key = `${db.id}:${user.id}`;
+      adminResetStore.set(key, {
+        codeHash: hashAdminResetCode(db.id, user.id, resetCode),
+        expiresAt: Date.now() + 10 * 60 * 1e3,
+        attempts: 0
+      });
+      const sent = await dispatchAdminPasswordResetCode({
+        recipientEmail: user.email,
+        fullName: user.fullName,
+        companyName: db.settings.companyName,
+        companyCode: db.companyCode,
+        employeeCode: user.employeeCode,
+        resetCode,
+        portalUrl: resolveSafePortalUrl(req)
+      });
+      if (!sent) {
+        adminResetStore.delete(key);
+        res.status(502).json({
+          error: "Could not deliver verification email right now. Please verify server SMTP settings and try again."
+        });
+        return;
+      }
+      res.json(genericResponse);
+    }
+  );
+  app2.post(
+    "/api/auth/admin-forgot-password/confirm",
+    adminForgotLimiter,
+    (req, res) => {
+      const { companyCode, employeeCode, adminEmail, resetCode, newPassword } = req.body;
+      if (typeof companyCode !== "string" || typeof employeeCode !== "string" || typeof adminEmail !== "string" || typeof resetCode !== "string" || !companyCode.trim() || !employeeCode.trim() || !WORK_EMAIL_REGEX.test(adminEmail.trim()) || !/^\d{6}$/.test(resetCode.trim())) {
+        res.status(400).json({
+          error: "Company code, Admin ID, registered email, and 6-digit verification code are required."
+        });
+        return;
+      }
+      const pwdError = validateNewPassword(newPassword);
+      if (pwdError) {
+        res.status(400).json({ error: pwdError });
+        return;
+      }
+      const invalidError = "Invalid or expired verification code.";
+      const db = findCompanyExact(companyCode.trim());
+      if (!db) {
+        res.status(400).json({ error: invalidError });
+        return;
+      }
+      const normalizedCode = employeeCode.trim().toUpperCase();
+      const idx = db.employees.findIndex(
+        (e) => e.employeeCode.toUpperCase() === normalizedCode && e.status === "ACTIVE" && e.role === "ADMIN"
+      );
+      if (idx === -1) {
+        res.status(400).json({ error: invalidError });
+        return;
+      }
+      const user = db.employees[idx];
+      const isEnvManagedAdmin = db.companyCode === "MYHR" && user.employeeCode === "ADMIN-001" && Boolean(process.env.ADMIN_PASSCODE?.trim());
+      if (isEnvManagedAdmin) {
+        res.status(400).json({
+          error: "This Administrator account uses a server-side ADMIN_PASSCODE secret. Update it in server environment settings."
+        });
+        return;
+      }
+      const emailMatches = timingSafeHexEqual(
+        sha256Hex(user.email.trim().toLowerCase()),
+        sha256Hex(adminEmail.trim().toLowerCase())
+      );
+      if (!emailMatches) {
+        res.status(400).json({ error: invalidError });
+        return;
+      }
+      const key = `${db.id}:${user.id}`;
+      const entry = adminResetStore.get(key);
+      if (!entry || Date.now() > entry.expiresAt) {
+        adminResetStore.delete(key);
+        res.status(400).json({ error: invalidError });
+        return;
+      }
+      entry.attempts += 1;
+      if (entry.attempts > 5) {
+        adminResetStore.delete(key);
+        res.status(429).json({
+          error: "Too many invalid verification attempts. Please request a new reset code."
+        });
+        return;
+      }
+      const candidateHash = hashAdminResetCode(db.id, user.id, resetCode.trim());
+      if (!timingSafeHexEqual(candidateHash, entry.codeHash)) {
+        res.status(400).json({ error: invalidError });
+        return;
+      }
+      adminResetStore.delete(key);
+      const trimmedNewPwd = newPassword.trim();
+      db.employees[idx].passwordHash = hashPassword(trimmedNewPwd);
+      db.employees[idx].passwordVault = encryptPasswordVault(trimmedNewPwd);
+      db.employees[idx].tokenVersion = (db.employees[idx].tokenVersion ?? 1) + 1;
+      saveDb(db);
+      res.json({
+        ok: true,
+        message: "Administrator password reset successfully. You can now sign in with your new password."
+      });
+    }
+  );
   app2.post("/api/auth/logout", requireAuth, (req, res) => {
     const db = req.company;
     const idx = db.employees.findIndex((e) => e.id === req.currentUser.id);
