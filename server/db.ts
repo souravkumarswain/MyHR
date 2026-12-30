@@ -101,7 +101,10 @@ const IS_SERVERLESS = Boolean(
   process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
 );
 const DATABASE_URL =
-  process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim() || '';
+  process.env.DATABASE_URL?.trim() ||
+  process.env.POSTGRES_URL?.trim() ||
+  process.env.POSTGRES_PRISMA_URL?.trim() ||
+  '';
 const DATA_DIR = IS_SERVERLESS
   ? '/tmp/myhr-data'
   : path.resolve(process.cwd(), 'data');
@@ -133,24 +136,56 @@ let pgInitPromise: Promise<void> | null = null;
 let runtimeSessionSecret: string | null = null;
 let runtimeVaultKeyHex: string | null = null;
 
+function isSupabaseHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return (
+    h.endsWith('.supabase.co') ||
+    h.endsWith('.supabase.com') ||
+    h.endsWith('.pooler.supabase.com')
+  );
+}
+
 function getPgPool(): pg.Pool {
   if (pgPool) return pgPool;
-  let useSsl: boolean | { rejectUnauthorized: boolean } = {
-    rejectUnauthorized: true,
-  };
+  let connectionString = DATABASE_URL;
+  const customCa = process.env.DATABASE_CA_CERT?.trim().replace(/\\n/g, '\n');
+  let useSsl: boolean | { rejectUnauthorized: boolean; ca?: string } = customCa
+    ? { rejectUnauthorized: true, ca: customCa }
+    : { rejectUnauthorized: true };
+
   try {
     const parsed = new URL(DATABASE_URL);
     const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
     const isLocalHost =
       parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    const isSupabase = isSupabaseHost(parsed.hostname);
+
     if (sslMode === 'disable' || isLocalHost) {
       useSsl = false;
+    } else if (
+      !customCa &&
+      isSupabase &&
+      sslMode !== 'verify-full' &&
+      sslMode !== 'verify-ca'
+    ) {
+      // Supabase pooler/direct endpoints present Supabase's custom CA chain
+      // unless DATABASE_CA_CERT is supplied. Strip sslmode so pg-connection-string
+      // does not override the explicit ssl options below.
+      parsed.searchParams.delete('sslmode');
+      parsed.searchParams.delete('supa');
+      connectionString = parsed.toString();
+      useSsl = { rejectUnauthorized: false };
+    } else if (customCa) {
+      parsed.searchParams.delete('sslmode');
+      connectionString = parsed.toString();
+      useSsl = { rejectUnauthorized: true, ca: customCa };
     }
   } catch {
     // Keep verified TLS by default
   }
+
   pgPool = new pg.Pool({
-    connectionString: DATABASE_URL,
+    connectionString,
     max: 5,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
@@ -1262,6 +1297,7 @@ async function ensurePostgresReady(): Promise<void> {
 export async function checkDatabaseHealth(): Promise<{
   ok: boolean;
   storage: 'postgres' | 'ephemeral-tmp' | 'local-file';
+  issue?: 'tls' | 'auth' | 'network' | 'timeout' | 'database';
 }> {
   if (!DATABASE_URL) {
     return {
@@ -1273,8 +1309,31 @@ export async function checkDatabaseHealth(): Promise<{
     await ensurePostgresReady();
     await getPgPool().query('SELECT 1');
     return { ok: true, storage: 'postgres' };
-  } catch {
-    return { ok: false, storage: 'postgres' };
+  } catch (err) {
+    const pgErr = err as { code?: string; message?: string };
+    const code = String(pgErr?.code || '');
+    const msg = String(pgErr?.message || '');
+    console.error('Database health check failed:', code || msg);
+    let issue: 'tls' | 'auth' | 'network' | 'timeout' | 'database' = 'database';
+    if (
+      code.includes('CERT') ||
+      code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+      /certificate|ssl|tls/i.test(msg)
+    ) {
+      issue = 'tls';
+    } else if (code === '28P01' || code === '28000' || /password|auth/i.test(msg)) {
+      issue = 'auth';
+    } else if (code === 'ETIMEDOUT' || /timeout/i.test(msg)) {
+      issue = 'timeout';
+    } else if (
+      code === 'ENOTFOUND' ||
+      code === 'ECONNREFUSED' ||
+      code === 'ENETUNREACH' ||
+      code === 'EHOSTUNREACH'
+    ) {
+      issue = 'network';
+    }
+    return { ok: false, storage: 'postgres', issue };
   }
 }
 

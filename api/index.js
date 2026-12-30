@@ -14,7 +14,7 @@ import pg from "pg";
 var IS_SERVERLESS = Boolean(
   process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
 );
-var DATABASE_URL = process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim() || "";
+var DATABASE_URL = process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim() || process.env.POSTGRES_PRISMA_URL?.trim() || "";
 var DATA_DIR = IS_SERVERLESS ? "/tmp/myhr-data" : path.resolve(process.cwd(), "data");
 var DB_FILE = path.join(DATA_DIR, "myhr-db.json");
 var VAULT_KEY_FILE = path.join(DATA_DIR, ".vault-key");
@@ -28,22 +28,36 @@ var pgPool = null;
 var pgInitPromise = null;
 var runtimeSessionSecret = null;
 var runtimeVaultKeyHex = null;
+function isSupabaseHost(hostname) {
+  const h = hostname.toLowerCase();
+  return h.endsWith(".supabase.co") || h.endsWith(".supabase.com") || h.endsWith(".pooler.supabase.com");
+}
 function getPgPool() {
   if (pgPool) return pgPool;
-  let useSsl = {
-    rejectUnauthorized: true
-  };
+  let connectionString = DATABASE_URL;
+  const customCa = process.env.DATABASE_CA_CERT?.trim().replace(/\\n/g, "\n");
+  let useSsl = customCa ? { rejectUnauthorized: true, ca: customCa } : { rejectUnauthorized: true };
   try {
     const parsed = new URL(DATABASE_URL);
     const sslMode = parsed.searchParams.get("sslmode")?.toLowerCase();
     const isLocalHost = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+    const isSupabase = isSupabaseHost(parsed.hostname);
     if (sslMode === "disable" || isLocalHost) {
       useSsl = false;
+    } else if (!customCa && isSupabase && sslMode !== "verify-full" && sslMode !== "verify-ca") {
+      parsed.searchParams.delete("sslmode");
+      parsed.searchParams.delete("supa");
+      connectionString = parsed.toString();
+      useSsl = { rejectUnauthorized: false };
+    } else if (customCa) {
+      parsed.searchParams.delete("sslmode");
+      connectionString = parsed.toString();
+      useSsl = { rejectUnauthorized: true, ca: customCa };
     }
   } catch {
   }
   pgPool = new pg.Pool({
-    connectionString: DATABASE_URL,
+    connectionString,
     max: 5,
     idleTimeoutMillis: 3e4,
     connectionTimeoutMillis: 1e4,
@@ -1112,8 +1126,22 @@ async function checkDatabaseHealth() {
     await ensurePostgresReady();
     await getPgPool().query("SELECT 1");
     return { ok: true, storage: "postgres" };
-  } catch {
-    return { ok: false, storage: "postgres" };
+  } catch (err) {
+    const pgErr = err;
+    const code = String(pgErr?.code || "");
+    const msg = String(pgErr?.message || "");
+    console.error("Database health check failed:", code || msg);
+    let issue = "database";
+    if (code.includes("CERT") || code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" || /certificate|ssl|tls/i.test(msg)) {
+      issue = "tls";
+    } else if (code === "28P01" || code === "28000" || /password|auth/i.test(msg)) {
+      issue = "auth";
+    } else if (code === "ETIMEDOUT" || /timeout/i.test(msg)) {
+      issue = "timeout";
+    } else if (code === "ENOTFOUND" || code === "ECONNREFUSED" || code === "ENETUNREACH" || code === "EHOSTUNREACH") {
+      issue = "network";
+    }
+    return { ok: false, storage: "postgres", issue };
   }
 }
 async function syncStoreFromPostgres() {
