@@ -5,20 +5,29 @@ import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import {
+  checkDatabaseHealth,
   createNewCompanyWorkspace,
   decryptPasswordVault,
+  deleteAdminResetRecord,
   encryptPasswordVault,
   findCompanyExact,
+  flushDirtyCompanies,
+  getAdminResetRecord,
   getDb,
+  getDbRequestContext,
   getLocalDateStr,
   getSessionSecret,
   getStore,
   getTimeStr,
   hashPassword,
   haversineMeters,
+  isPostgresConfigured,
   isWfhAllowedForDate,
   parseTimeMinutes,
+  runWithDbContext,
   saveDb,
+  setAdminResetRecord,
+  syncStoreFromPostgres,
   toPrivateEmployee,
   toPublicEmployee,
   verifyPassword,
@@ -569,6 +578,7 @@ export function createApiApp(): express.Express {
       '/bun.lock',
       '/tsconfig.json',
       '/vite.config.ts',
+      '/vercel.json',
       '/metadata.json',
       '/readme.md',
     ]);
@@ -655,6 +665,16 @@ export function createApiApp(): express.Express {
         // ignore invalid APP_URL
       }
     }
+    for (const vercelHost of [
+      process.env.VERCEL_URL,
+      process.env.VERCEL_BRANCH_URL,
+      process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    ]) {
+      const cleanHost = vercelHost?.trim();
+      if (cleanHost) {
+        allowedOrigins.add(`https://${cleanHost}`);
+      }
+    }
     const reqHost = req.get('x-forwarded-host')?.split(',')[0]?.trim() || req.get('host');
     if (reqHost) {
       allowedOrigins.add(`https://${reqHost}`);
@@ -723,10 +743,6 @@ export function createApiApp(): express.Express {
     },
   });
 
-  const adminResetStore = new Map<
-    string,
-    { codeHash: string; expiresAt: number; attempts: number }
-  >();
   const sha256Hex = (value: string) =>
     crypto.createHash('sha256').update(value, 'utf-8').digest('hex');
   const timingSafeHexEqual = (a: string, b: string) => {
@@ -742,11 +758,86 @@ export function createApiApp(): express.Express {
 
   app.use(express.json({ limit: '1mb' }));
   app.use('/api', apiLimiter);
-  app.use('/api/admin', hideNonAdminRoutes);
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+  app.get('/api/health', async (_req, res) => {
+    const health = await checkDatabaseHealth();
+    res.status(health.ok ? 200 : 503).json(health);
   });
+
+  // Sync latest multi-company state from PostgreSQL and flush writes before sending response
+  app.use('/api', async (_req, res, next) => {
+    if (!isPostgresConfigured()) {
+      next();
+      return;
+    }
+    try {
+      await syncStoreFromPostgres();
+    } catch (err) {
+      console.error('Database sync failed:', err);
+      res.status(503).json({
+        error:
+          'Database is temporarily unavailable. Please verify DATABASE_URL and try again.',
+      });
+      return;
+    }
+
+    runWithDbContext(() => {
+      const ctx = getDbRequestContext()!;
+      const origJson = res.json.bind(res);
+      const origSend = res.send.bind(res);
+      const origEnd = res.end.bind(res);
+
+      const handleFlushError = (err: unknown) => {
+        const pgErr = err as { code?: string };
+        console.error('Database write failed:', pgErr?.code || err);
+        if (res.headersSent) {
+          origEnd();
+          return;
+        }
+        if (pgErr?.code === '23505') {
+          res.status(409);
+          origJson({ error: 'That company code is already registered.' });
+          return;
+        }
+        res.status(500);
+        origJson({ error: 'Could not save changes to the database. Please try again.' });
+      };
+
+      res.json = ((body?: unknown) => {
+        if (ctx.dirtyCompanyIds.size > 0 && !ctx.flushed) {
+          void flushDirtyCompanies(ctx)
+            .then(() => origJson(body))
+            .catch(handleFlushError);
+          return res;
+        }
+        return origJson(body);
+      }) as Response['json'];
+
+      res.send = ((body?: unknown) => {
+        if (ctx.dirtyCompanyIds.size > 0 && !ctx.flushed) {
+          void flushDirtyCompanies(ctx)
+            .then(() => origSend(body))
+            .catch(handleFlushError);
+          return res;
+        }
+        return origSend(body);
+      }) as Response['send'];
+
+      res.end = ((...args: Parameters<Response['end']>) => {
+        if (ctx.dirtyCompanyIds.size > 0 && !ctx.flushed) {
+          void flushDirtyCompanies(ctx)
+            .then(() => origEnd(...args))
+            .catch(handleFlushError);
+          return res;
+        }
+        return origEnd(...args);
+      }) as Response['end'];
+
+      next();
+    });
+  });
+
+  app.use('/api/admin', hideNonAdminRoutes);
 
   // Bootstrap status for first-run admin setup + public list of registered companies
   app.get('/api/auth/bootstrap-status', (_req, res) => {
@@ -1110,7 +1201,7 @@ export function createApiApp(): express.Express {
 
       const resetCode = crypto.randomInt(100000, 1000000).toString();
       const key = `${db.id}:${user.id}`;
-      adminResetStore.set(key, {
+      await setAdminResetRecord(key, {
         codeHash: hashAdminResetCode(db.id, user.id, resetCode),
         expiresAt: Date.now() + 10 * 60 * 1000,
         attempts: 0,
@@ -1127,7 +1218,7 @@ export function createApiApp(): express.Express {
       });
 
       if (!sent) {
-        adminResetStore.delete(key);
+        await deleteAdminResetRecord(key);
         res.status(502).json({
           error:
             'Could not deliver verification email right now. Please verify server SMTP settings and try again.',
@@ -1143,7 +1234,7 @@ export function createApiApp(): express.Express {
   app.post(
     '/api/auth/admin-forgot-password/confirm',
     adminForgotLimiter,
-    (req, res) => {
+    async (req, res) => {
       const { companyCode, employeeCode, adminEmail, resetCode, newPassword } =
         req.body as {
           companyCode?: unknown;
@@ -1218,16 +1309,16 @@ export function createApiApp(): express.Express {
       }
 
       const key = `${db.id}:${user.id}`;
-      const entry = adminResetStore.get(key);
+      const entry = await getAdminResetRecord(key);
       if (!entry || Date.now() > entry.expiresAt) {
-        adminResetStore.delete(key);
+        await deleteAdminResetRecord(key);
         res.status(400).json({ error: invalidError });
         return;
       }
 
       entry.attempts += 1;
       if (entry.attempts > 5) {
-        adminResetStore.delete(key);
+        await deleteAdminResetRecord(key);
         res.status(429).json({
           error:
             'Too many invalid verification attempts. Please request a new reset code.',
@@ -1237,11 +1328,12 @@ export function createApiApp(): express.Express {
 
       const candidateHash = hashAdminResetCode(db.id, user.id, resetCode.trim());
       if (!timingSafeHexEqual(candidateHash, entry.codeHash)) {
+        await setAdminResetRecord(key, entry);
         res.status(400).json({ error: invalidError });
         return;
       }
 
-      adminResetStore.delete(key);
+      await deleteAdminResetRecord(key);
       const trimmedNewPwd = (newPassword as string).trim();
       db.employees[idx].passwordHash = hashPassword(trimmedNewPwd);
       db.employees[idx].passwordVault = encryptPasswordVault(trimmedNewPwd);

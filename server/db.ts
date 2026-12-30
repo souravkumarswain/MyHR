@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import pg from 'pg';
 import type {
   Announcement,
   AttendanceRecord,
@@ -98,19 +100,76 @@ export interface MultiCompanyStore {
 const IS_SERVERLESS = Boolean(
   process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
 );
-const DATA_DIR = process.env.MYHR_DATA_DIR?.trim()
-  ? path.resolve(process.env.MYHR_DATA_DIR.trim())
-  : IS_SERVERLESS
+const DATABASE_URL =
+  process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim() || '';
+const DATA_DIR = IS_SERVERLESS
   ? '/tmp/myhr-data'
   : path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'myhr-db.json');
 const VAULT_KEY_FILE = path.join(DATA_DIR, '.vault-key');
 const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session-secret');
 
+export function isPostgresConfigured(): boolean {
+  return Boolean(DATABASE_URL);
+}
+
+export function isServerlessRuntime(): boolean {
+  return IS_SERVERLESS;
+}
+
+interface DbRequestContext {
+  dirtyCompanyIds: Set<string>;
+  flushed: boolean;
+}
+
+const dbRequestStorage = new AsyncLocalStorage<DbRequestContext>();
+const localAdminResetStore = new Map<
+  string,
+  { codeHash: string; expiresAt: number; attempts: number }
+>();
+
+let pgPool: pg.Pool | null = null;
+let pgInitPromise: Promise<void> | null = null;
+let runtimeSessionSecret: string | null = null;
+let runtimeVaultKeyHex: string | null = null;
+
+function getPgPool(): pg.Pool {
+  if (pgPool) return pgPool;
+  let useSsl: boolean | { rejectUnauthorized: boolean } = {
+    rejectUnauthorized: true,
+  };
+  try {
+    const parsed = new URL(DATABASE_URL);
+    const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
+    const isLocalHost =
+      parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (sslMode === 'disable' || isLocalHost) {
+      useSsl = false;
+    }
+  } catch {
+    // Keep verified TLS by default
+  }
+  pgPool = new pg.Pool({
+    connectionString: DATABASE_URL,
+    max: 5,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+    ssl: useSsl,
+  });
+  return pgPool;
+}
+
 export function getSessionSecret(): string {
   const envSecret = process.env.SESSION_SECRET?.trim();
   if (envSecret) {
     return envSecret;
+  }
+  if (runtimeSessionSecret) {
+    return runtimeSessionSecret;
+  }
+  if (DATABASE_URL) {
+    runtimeSessionSecret = crypto.randomBytes(32).toString('hex');
+    return runtimeSessionSecret;
   }
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -123,11 +182,13 @@ export function getSessionSecret(): string {
     }
     const raw = fs.readFileSync(SESSION_SECRET_FILE, 'utf-8').trim();
     if (/^[0-9a-f]{64}$/i.test(raw)) {
+      runtimeSessionSecret = raw;
       return raw;
     }
   }
   const generated = crypto.randomBytes(32).toString('hex');
   fs.writeFileSync(SESSION_SECRET_FILE, generated, { mode: 0o600 });
+  runtimeSessionSecret = generated;
   return generated;
 }
 
@@ -135,6 +196,13 @@ function getVaultKey(): Buffer {
   const envKey = process.env.PASSWORD_VAULT_KEY?.trim();
   if (envKey) {
     return crypto.createHash('sha256').update(envKey).digest();
+  }
+  if (runtimeVaultKeyHex) {
+    return Buffer.from(runtimeVaultKeyHex, 'hex');
+  }
+  if (DATABASE_URL) {
+    runtimeVaultKeyHex = crypto.randomBytes(32).toString('hex');
+    return Buffer.from(runtimeVaultKeyHex, 'hex');
   }
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -147,11 +215,13 @@ function getVaultKey(): Buffer {
     }
     const raw = fs.readFileSync(VAULT_KEY_FILE, 'utf-8').trim();
     if (/^[0-9a-f]{64}$/i.test(raw)) {
+      runtimeVaultKeyHex = raw;
       return Buffer.from(raw, 'hex');
     }
   }
   const generated = crypto.randomBytes(32);
   fs.writeFileSync(VAULT_KEY_FILE, generated.toString('hex'), { mode: 0o600 });
+  runtimeVaultKeyHex = generated.toString('hex');
   return generated;
 }
 
@@ -1032,8 +1102,363 @@ function createInitialState(): DatabaseState {
 
 let cachedStore: MultiCompanyStore | null = null;
 
+function migrateCompaniesArray(companies: DatabaseState[]): boolean {
+  const seed = createInitialState();
+  let mutated = false;
+  companies.forEach((c) => {
+    if (c.settings?.companyName === 'MyHr Workforce Systems') {
+      c.settings.companyName = 'MyHR Workforce Systems';
+      mutated = true;
+    }
+    if (!Array.isArray(c.jobs)) {
+      c.jobs = c.companyCode === 'MYHR' ? seed.jobs : [];
+      mutated = true;
+    }
+    if (!Array.isArray(c.candidates)) {
+      c.candidates = c.companyCode === 'MYHR' ? seed.candidates : [];
+      mutated = true;
+    }
+    if (!Array.isArray(c.expenses)) {
+      c.expenses = c.companyCode === 'MYHR' ? seed.expenses : [];
+      mutated = true;
+    }
+    if (!Array.isArray(c.goals)) {
+      c.goals = c.companyCode === 'MYHR' ? seed.goals : [];
+      mutated = true;
+    }
+    if (!Array.isArray(c.kudos)) {
+      c.kudos = c.companyCode === 'MYHR' ? seed.kudos : [];
+      mutated = true;
+    }
+    if (!Array.isArray(c.polls)) {
+      c.polls = c.companyCode === 'MYHR' ? seed.polls : [];
+      mutated = true;
+    }
+    if (!Array.isArray(c.assets)) {
+      c.assets = c.companyCode === 'MYHR' ? seed.assets : [];
+      mutated = true;
+    }
+    if (!Array.isArray(c.tickets)) {
+      c.tickets = c.companyCode === 'MYHR' ? seed.tickets : [];
+      mutated = true;
+    }
+    if (Array.isArray(c.departments)) {
+      c.departments.forEach((dept) => {
+        if (!dept.level || !dept.level.trim()) {
+          const parts = (dept.floorZone || '')
+            .split('·')
+            .map((p) => p.trim())
+            .filter(Boolean);
+          dept.level = parts[0] || 'Level 1';
+          if (parts.length > 1 && dept.wing === undefined) {
+            dept.wing = parts.slice(1).join(' · ');
+          }
+          dept.floorZone = dept.wing?.trim()
+            ? `${dept.level} · ${dept.wing.trim()}`
+            : dept.level;
+          mutated = true;
+        }
+      });
+    }
+    if (!Array.isArray(c.levelLeavePolicies)) {
+      const uniqueLevels = Array.from(
+        new Set(
+          (c.departments || [])
+            .map((d) => d.level?.trim())
+            .filter((lvl): lvl is string => Boolean(lvl))
+        )
+      );
+      c.levelLeavePolicies =
+        c.companyCode === 'MYHR'
+          ? seed.levelLeavePolicies
+          : uniqueLevels.map((lvl) => ({
+              level: lvl,
+              casualTotal: 12,
+              sickTotal: 8,
+              earnedTotal: 15,
+            }));
+      mutated = true;
+    }
+  });
+  return mutated;
+}
+
+function companySortOrder(company: DatabaseState): number {
+  if (company.id === 'comp_myhr' || company.companyCode === 'MYHR') return 0;
+  const num = Number(company.id.replace('comp_', ''));
+  return Number.isFinite(num) && num > 0 ? num : Date.now();
+}
+
+async function getOrCreatePgSecret(pool: pg.Pool, name: string): Promise<string> {
+  const generated = crypto.randomBytes(32).toString('hex');
+  await pool.query(
+    'INSERT INTO myhr_runtime_secrets (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING',
+    [name, generated]
+  );
+  const res = await pool.query<{ value: string }>(
+    'SELECT value FROM myhr_runtime_secrets WHERE name = $1 LIMIT 1',
+    [name]
+  );
+  return res.rows[0]?.value || generated;
+}
+
+async function ensurePostgresReady(): Promise<void> {
+  if (!DATABASE_URL) return;
+  if (!pgInitPromise) {
+    pgInitPromise = (async () => {
+      const pool = getPgPool();
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS myhr_companies (
+          id TEXT PRIMARY KEY,
+          company_code TEXT UNIQUE NOT NULL,
+          state_json JSONB NOT NULL,
+          sort_order BIGINT NOT NULL DEFAULT 0,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS myhr_runtime_secrets (
+          name TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS myhr_admin_resets (
+          reset_key TEXT PRIMARY KEY,
+          code_hash TEXT NOT NULL,
+          expires_at BIGINT NOT NULL,
+          attempts INT NOT NULL DEFAULT 0
+        );
+      `);
+
+      if (!process.env.SESSION_SECRET?.trim()) {
+        runtimeSessionSecret = await getOrCreatePgSecret(pool, 'session_secret');
+      }
+      if (!process.env.PASSWORD_VAULT_KEY?.trim()) {
+        runtimeVaultKeyHex = await getOrCreatePgSecret(pool, 'vault_key');
+      }
+
+      const countRes = await pool.query<{ cnt: string }>(
+        'SELECT COUNT(*)::text AS cnt FROM myhr_companies'
+      );
+      if (Number(countRes.rows[0]?.cnt || '0') === 0) {
+        const initial = createInitialState();
+        await pool.query(
+          `INSERT INTO myhr_companies (id, company_code, state_json, sort_order)
+           VALUES ($1, $2, $3::jsonb, $4)
+           ON CONFLICT (id) DO NOTHING`,
+          [initial.id, initial.companyCode.toUpperCase(), JSON.stringify(initial), 0]
+        );
+      }
+    })().catch((err) => {
+      pgInitPromise = null;
+      throw err;
+    });
+  }
+  await pgInitPromise;
+}
+
+export async function checkDatabaseHealth(): Promise<{
+  ok: boolean;
+  storage: 'postgres' | 'ephemeral-tmp' | 'local-file';
+}> {
+  if (!DATABASE_URL) {
+    return {
+      ok: true,
+      storage: IS_SERVERLESS ? 'ephemeral-tmp' : 'local-file',
+    };
+  }
+  try {
+    await ensurePostgresReady();
+    await getPgPool().query('SELECT 1');
+    return { ok: true, storage: 'postgres' };
+  } catch {
+    return { ok: false, storage: 'postgres' };
+  }
+}
+
+export async function syncStoreFromPostgres(): Promise<void> {
+  if (!DATABASE_URL) return;
+  await ensurePostgresReady();
+  const pool = getPgPool();
+  const res = await pool.query<{ state_json: DatabaseState }>(
+    'SELECT state_json FROM myhr_companies ORDER BY sort_order ASC, id ASC'
+  );
+  const companies = res.rows.map((r) => r.state_json);
+  if (companies.length === 0) {
+    const initial = createInitialState();
+    await pool.query(
+      `INSERT INTO myhr_companies (id, company_code, state_json, sort_order)
+       VALUES ($1, $2, $3::jsonb, $4)
+       ON CONFLICT (id) DO NOTHING`,
+      [initial.id, initial.companyCode.toUpperCase(), JSON.stringify(initial), 0]
+    );
+    cachedStore = { companies: [initial] };
+    return;
+  }
+  const mutated = migrateCompaniesArray(companies);
+  cachedStore = { companies };
+  if (mutated) {
+    for (const c of companies) {
+      await upsertCompanyToPostgres(c);
+    }
+  }
+}
+
+async function upsertCompanyToPostgres(state: DatabaseState): Promise<void> {
+  const pool = getPgPool();
+  await pool.query(
+    `INSERT INTO myhr_companies (id, company_code, state_json, sort_order, updated_at)
+     VALUES ($1, $2, $3::jsonb, $4, NOW())
+     ON CONFLICT (id) DO UPDATE SET
+       company_code = EXCLUDED.company_code,
+       state_json = EXCLUDED.state_json,
+       updated_at = NOW()`,
+    [
+      state.id,
+      state.companyCode.toUpperCase(),
+      JSON.stringify(state),
+      companySortOrder(state),
+    ]
+  );
+}
+
+export function runWithDbContext<T>(fn: () => T): {
+  context: DbRequestContext;
+  result: T;
+} {
+  const context: DbRequestContext = {
+    dirtyCompanyIds: new Set<string>(),
+    flushed: false,
+  };
+  const result = dbRequestStorage.run(context, fn);
+  return { context, result };
+}
+
+export function getDbRequestContext(): DbRequestContext | undefined {
+  return dbRequestStorage.getStore();
+}
+
+export async function flushDirtyCompanies(
+  context: DbRequestContext
+): Promise<void> {
+  if (!DATABASE_URL || context.dirtyCompanyIds.size === 0 || context.flushed) {
+    return;
+  }
+  context.flushed = true;
+  const ids = Array.from(context.dirtyCompanyIds);
+  context.dirtyCompanyIds.clear();
+  const store = cachedStore;
+  if (!store) return;
+  for (const id of ids) {
+    const company = store.companies.find((c) => c.id === id);
+    if (company) {
+      await upsertCompanyToPostgres(company);
+    }
+  }
+}
+
+function markCompanyDirty(companyId: string): void {
+  if (!DATABASE_URL) return;
+  const ctx = dbRequestStorage.getStore();
+  if (ctx) {
+    ctx.dirtyCompanyIds.add(companyId);
+    ctx.flushed = false;
+  } else {
+    const company = cachedStore?.companies.find((c) => c.id === companyId);
+    if (company) {
+      void upsertCompanyToPostgres(company).catch((err) => {
+        console.error('Failed to persist company state:', err);
+      });
+    }
+  }
+}
+
+export async function getAdminResetRecord(
+  key: string
+): Promise<{ codeHash: string; expiresAt: number; attempts: number } | null> {
+  if (!DATABASE_URL) {
+    return localAdminResetStore.get(key) || null;
+  }
+  await ensurePostgresReady();
+  const res = await getPgPool().query<{
+    code_hash: string;
+    expires_at: string;
+    attempts: number;
+  }>(
+    'SELECT code_hash, expires_at::text, attempts FROM myhr_admin_resets WHERE reset_key = $1 LIMIT 1',
+    [key]
+  );
+  const row = res.rows[0];
+  if (!row) return null;
+  return {
+    codeHash: row.code_hash,
+    expiresAt: Number(row.expires_at),
+    attempts: row.attempts,
+  };
+}
+
+export async function setAdminResetRecord(
+  key: string,
+  entry: { codeHash: string; expiresAt: number; attempts: number }
+): Promise<void> {
+  if (!DATABASE_URL) {
+    localAdminResetStore.set(key, entry);
+    return;
+  }
+  await ensurePostgresReady();
+  await getPgPool().query(
+    `INSERT INTO myhr_admin_resets (reset_key, code_hash, expires_at, attempts)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (reset_key) DO UPDATE SET
+       code_hash = EXCLUDED.code_hash,
+       expires_at = EXCLUDED.expires_at,
+       attempts = EXCLUDED.attempts`,
+    [key, entry.codeHash, entry.expiresAt, entry.attempts]
+  );
+}
+
+export async function deleteAdminResetRecord(key: string): Promise<void> {
+  if (!DATABASE_URL) {
+    localAdminResetStore.delete(key);
+    return;
+  }
+  await ensurePostgresReady();
+  await getPgPool().query('DELETE FROM myhr_admin_resets WHERE reset_key = $1', [
+    key,
+  ]);
+}
+
+function writeLocalStoreFile(store: MultiCompanyStore): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  } else {
+    try {
+      fs.chmodSync(DATA_DIR, 0o700);
+    } catch {
+      // ignore chmod errors on unsupported filesystems
+    }
+  }
+  const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), {
+    encoding: 'utf-8',
+    mode: 0o600,
+  });
+  fs.renameSync(tmpFile, DB_FILE);
+  try {
+    fs.chmodSync(DB_FILE, 0o600);
+  } catch {
+    // ignore chmod errors on unsupported filesystems
+  }
+}
+
 export function getStore(): MultiCompanyStore {
   if (cachedStore) return cachedStore;
+  if (DATABASE_URL) {
+    cachedStore = { companies: [createInitialState()] };
+    return cachedStore;
+  }
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   } else {
@@ -1053,83 +1478,7 @@ export function getStore(): MultiCompanyStore {
       const raw = fs.readFileSync(DB_FILE, 'utf-8');
       const parsed = JSON.parse(raw) as Partial<MultiCompanyStore> & Partial<DatabaseState>;
       if (Array.isArray(parsed.companies) && parsed.companies.length > 0) {
-        const seed = createInitialState();
-        let mutated = false;
-        parsed.companies.forEach((c) => {
-          if (c.settings?.companyName === 'MyHr Workforce Systems') {
-            c.settings.companyName = 'MyHR Workforce Systems';
-            mutated = true;
-          }
-          if (!Array.isArray(c.jobs)) {
-            c.jobs = c.companyCode === 'MYHR' ? seed.jobs : [];
-            mutated = true;
-          }
-          if (!Array.isArray(c.candidates)) {
-            c.candidates = c.companyCode === 'MYHR' ? seed.candidates : [];
-            mutated = true;
-          }
-          if (!Array.isArray(c.expenses)) {
-            c.expenses = c.companyCode === 'MYHR' ? seed.expenses : [];
-            mutated = true;
-          }
-          if (!Array.isArray(c.goals)) {
-            c.goals = c.companyCode === 'MYHR' ? seed.goals : [];
-            mutated = true;
-          }
-          if (!Array.isArray(c.kudos)) {
-            c.kudos = c.companyCode === 'MYHR' ? seed.kudos : [];
-            mutated = true;
-          }
-          if (!Array.isArray(c.polls)) {
-            c.polls = c.companyCode === 'MYHR' ? seed.polls : [];
-            mutated = true;
-          }
-          if (!Array.isArray(c.assets)) {
-            c.assets = c.companyCode === 'MYHR' ? seed.assets : [];
-            mutated = true;
-          }
-          if (!Array.isArray(c.tickets)) {
-            c.tickets = c.companyCode === 'MYHR' ? seed.tickets : [];
-            mutated = true;
-          }
-          if (Array.isArray(c.departments)) {
-            c.departments.forEach((dept) => {
-              if (!dept.level || !dept.level.trim()) {
-                const parts = (dept.floorZone || '')
-                  .split('·')
-                  .map((p) => p.trim())
-                  .filter(Boolean);
-                dept.level = parts[0] || 'Level 1';
-                if (parts.length > 1 && dept.wing === undefined) {
-                  dept.wing = parts.slice(1).join(' · ');
-                }
-                dept.floorZone = dept.wing?.trim()
-                  ? `${dept.level} · ${dept.wing.trim()}`
-                  : dept.level;
-                mutated = true;
-              }
-            });
-          }
-          if (!Array.isArray(c.levelLeavePolicies)) {
-            const uniqueLevels = Array.from(
-              new Set(
-                (c.departments || [])
-                  .map((d) => d.level?.trim())
-                  .filter((lvl): lvl is string => Boolean(lvl))
-              )
-            );
-            c.levelLeavePolicies =
-              c.companyCode === 'MYHR'
-                ? seed.levelLeavePolicies
-                : uniqueLevels.map((lvl) => ({
-                    level: lvl,
-                    casualTotal: 12,
-                    sickTotal: 8,
-                    earnedTotal: 15,
-                  }));
-            mutated = true;
-          }
-        });
+        const mutated = migrateCompaniesArray(parsed.companies);
         cachedStore = parsed as MultiCompanyStore;
         if (mutated) saveStore(cachedStore);
         return cachedStore;
@@ -1168,27 +1517,14 @@ export function getStore(): MultiCompanyStore {
 }
 
 export function saveStore(store: MultiCompanyStore): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  } else {
-    try {
-      fs.chmodSync(DATA_DIR, 0o700);
-    } catch {
-      // ignore chmod errors on unsupported filesystems
-    }
-  }
   cachedStore = store;
-  const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), {
-    encoding: 'utf-8',
-    mode: 0o600,
-  });
-  fs.renameSync(tmpFile, DB_FILE);
-  try {
-    fs.chmodSync(DB_FILE, 0o600);
-  } catch {
-    // ignore chmod errors on unsupported filesystems
+  if (DATABASE_URL) {
+    for (const company of store.companies) {
+      markCompanyDirty(company.id);
+    }
+    return;
   }
+  writeLocalStoreFile(store);
 }
 
 export function getCompanyByIdOrCode(idOrCode?: string): DatabaseState {
@@ -1393,7 +1729,12 @@ export function createNewCompanyWorkspace(params: {
   };
 
   store.companies.push(workspace);
-  saveStore(store);
+  cachedStore = store;
+  if (DATABASE_URL) {
+    markCompanyDirty(workspace.id);
+  } else {
+    writeLocalStoreFile(store);
+  }
   return workspace;
 }
 
@@ -1409,7 +1750,12 @@ export function saveDb(state: DatabaseState): void {
   } else {
     store.companies.push(state);
   }
-  saveStore(store);
+  cachedStore = store;
+  if (DATABASE_URL) {
+    markCompanyDirty(state.id);
+  } else {
+    writeLocalStoreFile(store);
+  }
 }
 
 export function getTodayPresence(
