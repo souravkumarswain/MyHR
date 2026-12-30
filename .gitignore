@@ -1,6 +1,8 @@
 node_modules/
 build/
 dist/
+api/index.js
+api/index.mjs
 coverage/
 .DS_Store
 *.log
