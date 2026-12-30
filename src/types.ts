@@ -286,6 +286,7 @@ export interface LeaveBalance {
 export interface BootstrapStatus {
   needsAdminSetup: boolean;
   hasEnvAdminPasscode: boolean;
+  smtpConfigured?: boolean;
   companyName: string;
   headquartersName: string;
   companies: CompanySummary[];

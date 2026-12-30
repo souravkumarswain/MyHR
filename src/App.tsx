@@ -22,6 +22,7 @@ import type {
   Announcement,
   AttendanceRecord,
   BootstrapStatus,
+  CompanySummary,
   Department,
   Holiday,
   LeaveBalance,
@@ -196,6 +197,7 @@ export default function App() {
     token: string;
     user: PrivateEmployee;
     settings: OfficeSettings;
+    companies?: CompanySummary[];
   }) => {
     setToken(data.token);
     setUser(data.user);
@@ -205,8 +207,18 @@ export default function App() {
     setManualAnniversaryOpen(false);
     setSeenWorkforceAnniversaryKey(null);
     setBootstrap((prev) =>
-      prev ? { ...prev, needsAdminSetup: false } : prev
+      prev
+        ? {
+            ...prev,
+            needsAdminSetup:
+              data.settings.companyCode?.toUpperCase() === 'MYHR'
+                ? false
+                : prev.needsAdminSetup,
+            companies: data.companies || prev.companies,
+          }
+        : prev
     );
+    fetchBootstrap();
   };
 
   const handleSignOut = () => {
@@ -224,6 +236,7 @@ export default function App() {
     setDismissedAnniversaryKey(null);
     setManualAnniversaryOpen(false);
     setSeenWorkforceAnniversaryKey(null);
+    setSelectedCompanyCode(undefined);
     setUnauthView('landing');
     fetchBootstrap();
   };
@@ -292,9 +305,11 @@ export default function App() {
           companies={bootstrap.companies}
           onOpenLogin={(code) => {
             setSelectedCompanyCode(code);
+            fetchBootstrap();
             setUnauthView('login');
           }}
           onOpenRegister={() => {
+            fetchBootstrap();
             setUnauthView('register');
           }}
         />
@@ -306,7 +321,12 @@ export default function App() {
         bootstrap={bootstrap}
         initialMode={unauthView === 'register' ? 'register' : 'login'}
         initialCompanyCode={selectedCompanyCode}
-        onBackToLanding={() => setUnauthView('landing')}
+        onRefreshBootstrap={fetchBootstrap}
+        onBackToLanding={() => {
+          setSelectedCompanyCode(undefined);
+          fetchBootstrap();
+          setUnauthView('landing');
+        }}
         onAuthenticated={handleAuthenticated}
       />
     );
